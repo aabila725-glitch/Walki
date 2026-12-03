@@ -55,6 +55,8 @@ final class WalkieRadioRuntime: ObservableObject {
     private var clearIdleReceiveTask: Task<Void, Never>?
 
     private init() {
+        let initialized = prefsStore.ensureInitialized()
+        applyPrefs(initialized)
         audioEngine.onMicLevel = { [weak self] lvl in
             Task { @MainActor [weak self] in
                 self?.micLevel = lvl

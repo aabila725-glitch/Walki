@@ -154,16 +154,20 @@ jobs:
             clean build
 
           APP_PATH="$(find build-unsigned -name 'WalkieNet.app' -type d | head -n 1 || true)"
-          if [ -z "$APP_PATH" ]; then
-            echo "ERROR: WalkieNet.app tidak ditemukan setelah unsigned build."
+          if [ -z "$APP_PATH" ] || [ ! -s "$APP_PATH/WalkieNet" ]; then
+            echo "ERROR: WalkieNet.app atau binary WalkieNet tidak ditemukan / kosong setelah unsigned build."
             exit 1
           fi
+
+          echo "Verifying WalkieNet.app bundle contents:"
+          ls -lh "$APP_PATH"
 
           rm -rf build-unsigned/Payload
           mkdir -p build-unsigned/Payload
           cp -R "$APP_PATH" build-unsigned/Payload/WalkieNet.app
-          (cd build-unsigned && zip -qr "${{ github.workspace }}/dist-ipa-unsigned/WalkieNet-unsigned.ipa" Payload)
+          (cd build-unsigned && zip -qry "${{ github.workspace }}/dist-ipa-unsigned/WalkieNet-unsigned.ipa" Payload)
           ls -lh "${{ github.workspace }}/dist-ipa-unsigned/WalkieNet-unsigned.ipa"
+          unzip -l "${{ github.workspace }}/dist-ipa-unsigned/WalkieNet-unsigned.ipa" | head -n 30
 
       - name: Upload Unsigned IPA artifact
         uses: actions/upload-artifact@v4
