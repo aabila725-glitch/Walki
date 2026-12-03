@@ -53,3 +53,19 @@ keytool -genkeypair -v -keystore my-upload-key.jks -alias upload \
   export KEY_PASSWORD="password_anda"
   bash scripts/build-apk.sh release
   ```
+
+---
+
+## 4. Build IPA iOS (iPhone & iPad) lewat GitHub Actions
+
+Proyek iOS berada di folder `ios/` (`WalkieNet.xcodeproj`, `Podfile`, Swift + SwiftUI) dengan Bundle Identifier `com.aistudio.walkietalkie.voprkx` dan kompatibel penuh komunikasi suara dengan versi Android.
+
+Workflow di `.github/workflows/build-ios.yml` berjalan di `macos-latest` dan menghasilkan:
+- **Unsigned IPA (`WalkieNet-unsigned-ipa`)**: otomatis dibuat setiap push/PR/dispatch untuk verifikasi build Xcode.
+- **Signed IPA (`WalkieNet-signed-ipa`)**: dibuat jika GitHub Secrets Apple berikut sudah diisi di **Settings → Secrets and variables → Actions**:
+  - `IOS_CERTIFICATE_BASE64`: file sertifikat `.p12` yang di-encode ke base64 (`base64 -i cert.p12 | tr -d '\n'`)
+  - `IOS_CERTIFICATE_PASSWORD`: password file `.p12`
+  - `IOS_PROVISIONING_PROFILE_BASE64`: file `.mobileprovision` yang di-encode ke base64
+  - `APPLE_TEAM_ID`: 10 karakter Team ID Apple Developer
+  - `IOS_BUNDLE_ID` *(opsional)*: jika profil provisioning Anda memakai Bundle ID berbeda dari `com.aistudio.walkietalkie.voprkx`
+
