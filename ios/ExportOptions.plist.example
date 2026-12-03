@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template ExportOptions.plist untuk build iOS lokal (xcodebuild -exportArchive).
+     Ganti nilai placeholder YOUR_APPLE_TEAM_ID dan YOUR_PROVISIONING_PROFILE_NAME
+     sebelum dipakai, atau jalankan: bash scripts/build-ios.sh signed -->
+<plist version="1.0">
+<dict>
+	<!-- Pilihan method: ad-hoc | development | app-store-connect | enterprise -->
+	<key>method</key>
+	<string>ad-hoc</string>
+	<key>teamID</key>
+	<string>YOUR_APPLE_TEAM_ID</string>
+	<key>signingStyle</key>
+	<string>manual</string>
+	<key>signingCertificate</key>
+	<string>Apple Distribution</string>
+	<key>stripSwiftSymbols</key>
+	<true/>
+	<key>compileBitcode</key>
+	<false/>
+	<key>provisioningProfiles</key>
+	<dict>
+		<key>com.aistudio.walkietalkie.voprkx</key>
+		<string>YOUR_PROVISIONING_PROFILE_NAME</string>
+	</dict>
+</dict>
+</plist>
