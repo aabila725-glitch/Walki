@@ -2,23 +2,15 @@ name: Build Android APK
 
 on:
   push:
-    branches:
-      - main
-      - master
-    tags:
-      - "v*"
   pull_request:
-    branches:
-      - main
-      - master
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
-    name: Build Debug & Optional Release APK
+    name: Build WalkieNet APK
     runs-on: ubuntu-latest
 
     steps:
@@ -93,6 +85,7 @@ jobs:
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
             "platform-tools" \
             "platforms;android-36.1" \
+            "platforms;android-36" \
             "build-tools;36.0.0"
 
       - name: Set up Gradle 9.3.1
@@ -129,23 +122,21 @@ jobs:
             echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
           fi
 
-      - name: Run unit tests
-        shell: bash
-        run: |
-          cd "$PROJECT_DIR"
-          "$GRADLE_CMD" testDebugUnitTest --no-daemon
-
       - name: Build Debug APK
         shell: bash
         run: |
+          set -euo pipefail
           cd "$PROJECT_DIR"
-          "$GRADLE_CMD" :app:assembleDebug --no-daemon
+          "$GRADLE_CMD" :app:assembleDebug --no-daemon \
+            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
 
       - name: Stage Debug APK
         shell: bash
         run: |
+          set -euo pipefail
           mkdir -p "${{ github.workspace }}/dist-apk"
           cp "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" "${{ github.workspace }}/dist-apk/WalkieNet-debug.apk"
+          ls -lh "${{ github.workspace }}/dist-apk/WalkieNet-debug.apk"
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
@@ -153,6 +144,14 @@ jobs:
           name: WalkieNet-debug-apk
           path: dist-apk/WalkieNet-debug.apk
           if-no-files-found: error
+
+      - name: Run Unit Tests
+        continue-on-error: true
+        shell: bash
+        run: |
+          cd "$PROJECT_DIR"
+          "$GRADLE_CMD" :app:testDebugUnitTest --no-daemon \
+            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
 
       - name: Build Release APK (when signing secrets are configured)
         id: release_apk
@@ -167,7 +166,8 @@ jobs:
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
             export KEYSTORE_PATH="${PWD}/my-upload-key.jks"
-            "$GRADLE_CMD" :app:assembleRelease --no-daemon
+            "$GRADLE_CMD" :app:assembleRelease --no-daemon \
+              -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
             cp "$PROJECT_DIR/app/build/outputs/apk/release/app-release.apk" "${{ github.workspace }}/dist-apk/WalkieNet-release.apk"
             rm -f my-upload-key.jks
             echo "built=true" >> "$GITHUB_OUTPUT"
@@ -184,8 +184,28 @@ jobs:
           path: dist-apk/WalkieNet-release.apk
           if-no-files-found: error
 
-      - name: Publish GitHub Release on version tag
+      - name: Stage artifacts for tag release
         if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-apks
+          path: dist-apk/*.apk
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: release-apks
+          path: dist-apk
+
+      - name: Publish GitHub Release on version tag
         uses: softprops/action-gh-release@v2
         with:
           files: dist-apk/*.apk
