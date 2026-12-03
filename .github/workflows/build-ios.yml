@@ -18,13 +18,14 @@ on:
       runner:
         description: "Runner macOS (ganti jika satu pool macOS sedang penuh/gangguan)"
         required: false
-        default: "macos-14"
+        default: "macos-15"
         type: choice
         options:
-          - macos-14
           - macos-15
+          - macos-26
           - macos-latest
           - macos-15-intel
+          - macos-26-intel
       export_method:
         description: "Metode export IPA (jika signing secrets sudah diisi)"
         required: false
@@ -46,7 +47,7 @@ permissions:
 jobs:
   build-ios:
     name: Build WalkieNet iOS (iPhone & iPad)
-    runs-on: ${{ inputs.runner || 'macos-14' }}
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 25
 
     steps:
