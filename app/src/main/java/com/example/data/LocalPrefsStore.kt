@@ -1,0 +1,177 @@
+package com.example.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+import kotlin.random.Random
+
+private val Context.walkieDataStore by preferencesDataStore(name = "walkienet_prefs")
+
+data class LocalWalkiePrefs(
+    val clientId: String = "",
+    val callsign: String = "",
+    val savedGroups: List<SavedGroup> = emptyList(),
+    val activeChannelCode: String? = null,
+    val rogerBeepEnabled: Boolean = true,
+    val speakerphoneEnabled: Boolean = true
+)
+
+class LocalPrefsStore(private val context: Context) {
+
+    private companion object {
+        val KEY_CLIENT_ID = stringPreferencesKey("client_id")
+        val KEY_CALLSIGN = stringPreferencesKey("callsign")
+        val KEY_SAVED_GROUPS = stringPreferencesKey("saved_channels_json")
+        val KEY_ACTIVE_CHANNEL = stringPreferencesKey("active_channel_code")
+        val KEY_ROGER_BEEP = booleanPreferencesKey("roger_beep_enabled")
+        val KEY_SPEAKERPHONE = booleanPreferencesKey("speakerphone_enabled")
+    }
+
+    val prefsFlow: Flow<LocalWalkiePrefs> = context.walkieDataStore.data.map { prefs ->
+        LocalWalkiePrefs(
+            clientId = prefs[KEY_CLIENT_ID].orEmpty(),
+            callsign = prefs[KEY_CALLSIGN].orEmpty(),
+            savedGroups = decodeGroups(prefs[KEY_SAVED_GROUPS].orEmpty()),
+            activeChannelCode = prefs[KEY_ACTIVE_CHANNEL]?.takeIf { it.isNotBlank() },
+            rogerBeepEnabled = prefs[KEY_ROGER_BEEP] ?: true,
+            speakerphoneEnabled = prefs[KEY_SPEAKERPHONE] ?: true
+        )
+    }
+
+    suspend fun ensureInitialized(): LocalWalkiePrefs {
+        val current = prefsFlow.first()
+        if (current.clientId.isNotBlank() && current.callsign.isNotBlank()) {
+            return current
+        }
+        val newId = current.clientId.ifBlank { "wn_${UUID.randomUUID().toString().take(10)}" }
+        val newCallsign = current.callsign.ifBlank { "Radio-${Random.nextInt(100, 999)}" }
+        context.walkieDataStore.edit { prefs ->
+            prefs[KEY_CLIENT_ID] = newId
+            prefs[KEY_CALLSIGN] = newCallsign
+        }
+        return current.copy(clientId = newId, callsign = newCallsign)
+    }
+
+    suspend fun setCallsign(callsign: String) {
+        val clean = callsign.trim().take(24)
+        if (clean.length < 2) return
+        context.walkieDataStore.edit { it[KEY_CALLSIGN] = clean }
+    }
+
+    suspend fun upsertAndSelectGroup(group: SavedGroup) {
+        context.walkieDataStore.edit { prefs ->
+            val currentList = decodeGroups(prefs[KEY_SAVED_GROUPS].orEmpty())
+                .filterNot { it.channelCode == group.channelCode }
+            val updated = listOf(group) + currentList
+            prefs[KEY_SAVED_GROUPS] = encodeGroups(updated.take(30))
+            prefs[KEY_ACTIVE_CHANNEL] = group.channelCode
+        }
+    }
+
+    suspend fun updateGroupMetadata(group: SavedGroup) {
+        context.walkieDataStore.edit { prefs ->
+            val currentList = decodeGroups(prefs[KEY_SAVED_GROUPS].orEmpty())
+            val exists = currentList.any { it.channelCode == group.channelCode }
+            if (exists) {
+                val updated = currentList.map { existing ->
+                    if (existing.channelCode == group.channelCode) {
+                        existing.copy(
+                            name = group.name,
+                            creatorId = group.creatorId.ifBlank { existing.creatorId },
+                            creatorCallsign = group.creatorCallsign.ifBlank { existing.creatorCallsign },
+                            publicGroup = group.publicGroup
+                        )
+                    } else {
+                        existing
+                    }
+                }
+                prefs[KEY_SAVED_GROUPS] = encodeGroups(updated)
+            }
+        }
+    }
+
+    suspend fun selectActiveGroup(channelCode: String?) {
+        context.walkieDataStore.edit { prefs ->
+            if (channelCode.isNullOrBlank()) {
+                prefs.remove(KEY_ACTIVE_CHANNEL)
+            } else {
+                prefs[KEY_ACTIVE_CHANNEL] = channelCode
+            }
+        }
+    }
+
+    suspend fun removeGroup(channelCode: String) {
+        context.walkieDataStore.edit { prefs ->
+            val updated = decodeGroups(prefs[KEY_SAVED_GROUPS].orEmpty())
+                .filterNot { it.channelCode == channelCode }
+            prefs[KEY_SAVED_GROUPS] = encodeGroups(updated)
+            if (prefs[KEY_ACTIVE_CHANNEL] == channelCode) {
+                val fallback = updated.firstOrNull()?.channelCode
+                if (fallback != null) {
+                    prefs[KEY_ACTIVE_CHANNEL] = fallback
+                } else {
+                    prefs.remove(KEY_ACTIVE_CHANNEL)
+                }
+            }
+        }
+    }
+
+    suspend fun setRogerBeep(enabled: Boolean) {
+        context.walkieDataStore.edit { it[KEY_ROGER_BEEP] = enabled }
+    }
+
+    suspend fun setSpeakerphone(enabled: Boolean) {
+        context.walkieDataStore.edit { it[KEY_SPEAKERPHONE] = enabled }
+    }
+
+    private fun encodeGroups(groups: List<SavedGroup>): String {
+        val arr = JSONArray()
+        for (g in groups) {
+            arr.put(JSONObject().apply {
+                put("code", g.channelCode)
+                put("name", g.name)
+                put("creatorId", g.creatorId)
+                put("creatorCallsign", g.creatorCallsign)
+                put("publicGroup", g.publicGroup)
+                put("createdAtMs", g.createdAtMs)
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun decodeGroups(json: String): List<SavedGroup> {
+        if (json.isBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(json)
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val code = obj.optString("code")
+                    val name = obj.optString("name")
+                    if (code.isNotBlank()) {
+                        add(
+                            SavedGroup(
+                                channelCode = code,
+                                name = name.ifBlank { "Grup $code" },
+                                creatorId = obj.optString("creatorId"),
+                                creatorCallsign = obj.optString("creatorCallsign"),
+                                publicGroup = obj.optBoolean("publicGroup", false),
+                                createdAtMs = obj.optLong("createdAtMs", System.currentTimeMillis())
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+}

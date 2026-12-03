@@ -1,0 +1,6 @@
+{
+  "name": "WalkieNet",
+  "description": "Aplikasi walkie-talkie sederhana untuk komunikasi suara real-time antar HP melalui koneksi internet.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">WalkieNet</string>
+    <string name="ptt_hold_to_talk">TAHAN UNTUK BICARA</string>
+    <string name="ptt_transmitting">MENGIRIM SUARA…</string>
+    <string name="ptt_receiving">MENERIMA SUARA…</string>
+    <string name="ptt_channel_busy">GRUP SEDANG DIGUNAKAN</string>
+    <string name="ptt_mic_permission_needed">IZINKAN MIKROFON</string>
+    <string name="roger_beep">Roger Beep</string>
+    <string name="speaker_mode">Speaker</string>
+    <string name="earpiece_mode">Earpiece</string>
+    <string name="copy_code">Salin Kode</string>
+    <string name="share_invite">Bagikan Undangan</string>
+    <string name="manage_group">Kelola Grup</string>
+    <string name="recent_transmissions_title">Aktivitas Suara</string>
+    <string name="edit_callsign">Ubah Callsign</string>
+    <string name="mic_rationale">WalkieNet membutuhkan akses mikrofon agar Anda dapat berbicara langsung ke teman di grup yang sama.</string>
+</resources>
