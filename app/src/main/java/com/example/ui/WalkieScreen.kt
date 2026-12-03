@@ -19,7 +19,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -92,6 +93,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,6 +105,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -181,10 +184,22 @@ fun WalkieScreen(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) {
-                viewModel.stopTalking()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    hasAudioPermission = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    hasNotificationPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                        ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) == PackageManager.PERMISSION_GRANTED
+                }
+                Lifecycle.Event.ON_PAUSE -> viewModel.stopTalking()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -1268,6 +1283,11 @@ private fun PttConsoleButton(
     onPressRelease: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
+    val currentStatus by rememberUpdatedState(status)
+    val currentHasAudioPermission by rememberUpdatedState(hasAudioPermission)
+    val currentOnRequestPermission by rememberUpdatedState(onRequestPermission)
+    val currentOnPressStart by rememberUpdatedState(onPressStart)
+    val currentOnPressRelease by rememberUpdatedState(onPressRelease)
     val isTransmitting = status == RadioStatus.TRANSMITTING
 
     val scale by animateFloatAsState(
@@ -1332,25 +1352,44 @@ private fun PttConsoleButton(
                     color = ringColor,
                     shape = CircleShape
                 )
-                .pointerInput(hasAudioPermission, status) {
-                    detectTapGestures(
-                        onPress = {
-                            if (!hasAudioPermission) {
-                                onRequestPermission()
-                                return@detectTapGestures
-                            }
-                            if (status == RadioStatus.STANDBY) {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onPressStart()
-                                try {
-                                    tryAwaitRelease()
-                                } finally {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onPressRelease()
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+
+                        if (!currentHasAudioPermission) {
+                            currentOnRequestPermission()
+                            do {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                event.changes.forEach { it.consume() }
+                            } while (event.changes.any { it.pressed })
+                            return@awaitEachGesture
+                        }
+
+                        if (currentStatus != RadioStatus.STANDBY) {
+                            currentOnPressStart()
+                            do {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                event.changes.forEach { it.consume() }
+                            } while (event.changes.any { it.pressed })
+                            return@awaitEachGesture
+                        }
+
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        currentOnPressStart()
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                event.changes.forEach { it.consume() }
+                                if (event.changes.none { it.pressed }) {
+                                    break
                                 }
                             }
+                        } finally {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            currentOnPressRelease()
                         }
-                    )
+                    }
                 }
                 .testTag("ptt_button")
         ) {

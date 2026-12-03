@@ -197,12 +197,13 @@ class WalkieRadioRuntime private constructor(
 
         transportJobs?.cancel()
         transportJobs = runtimeScope.launch {
+            val transportScope = this
             val initialized = prefsStore.ensureInitialized()
             audioEngine.setSpeakerphone(initialized.speakerphoneEnabled)
 
             val net = WalkieInternetTransport(clientId = initialized.clientId)
             transport = net
-            net.start(this)
+            net.start(transportScope)
 
             launch {
                 net.connectionState.collect { st ->
@@ -211,7 +212,7 @@ class WalkieRadioRuntime private constructor(
                         val current = uiState.value
                         val active = current.activeGroup
                         if (active != null) {
-                            net.tuneGroup(this@launch, active, current.callsign)
+                            net.tuneGroup(transportScope, active, current.callsign)
                         }
                     }
                 }
@@ -265,7 +266,7 @@ class WalkieRadioRuntime private constructor(
                         tunedChannelCode = targetCode
                         _remoteBusySpeakerId.value = ""
                         _remoteBusyCallsign.value = ""
-                        net.tuneGroup(this@launch, targetGroup, prefs.callsign)
+                        net.tuneGroup(transportScope, targetGroup, prefs.callsign)
                     }
                     syncForegroundService(
                         shouldRun = prefs.backgroundStandbyEnabled && targetGroup != null
@@ -600,6 +601,11 @@ class WalkieRadioRuntime private constructor(
             return
         }
         if (_isTransmitting.value) return
+        if (_isReceiving.value || _remoteBusySpeakerId.value.isNotEmpty()) {
+            val speaker = current.activeSpeakerCallsign.ifBlank { "Rekan" }
+            _statusMessage.value = "$speaker sedang berbicara di saluran ini."
+            return
+        }
 
         val txId = "tx_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
         currentTxId = txId
@@ -609,6 +615,8 @@ class WalkieRadioRuntime private constructor(
 
         runtimeScope.launch {
             audioEngine.playPttKeyDownChirp()
+        }
+        runtimeScope.launch {
             transport?.sendPttSignal(
                 channelCode = group.channelCode,
                 callsign = current.callsign,
