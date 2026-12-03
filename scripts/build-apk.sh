@@ -46,16 +46,24 @@ if [ ! -f "$ROOT_DIR/debug.keystore" ]; then
   fi
 fi
 
-chmod +x "$ROOT_DIR/gradlew"
+if [ -f "$ROOT_DIR/gradlew" ] && [ -f "$ROOT_DIR/gradle/wrapper/gradle-wrapper.jar" ]; then
+  chmod +x "$ROOT_DIR/gradlew"
+  GRADLE_CMD="$ROOT_DIR/gradlew"
+elif command -v gradle >/dev/null 2>&1; then
+  GRADLE_CMD="gradle"
+else
+  echo "ERROR: gradlew dan gradle tidak ditemukan. Install Gradle 9.3.1 atau sertakan gradlew + gradle-wrapper.jar."
+  exit 1
+fi
 
 if [ "$BUILD_TYPE" = "release" ]; then
   if [ -z "${STORE_PASSWORD:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
     echo "ERROR: Untuk build release, set STORE_PASSWORD, KEY_PASSWORD, dan KEYSTORE_PATH (atau taruh my-upload-key.jks di root)."
     exit 1
   fi
-  "$ROOT_DIR/gradlew" :app:assembleRelease
+  "$GRADLE_CMD" :app:assembleRelease
   echo "APK Release selesai dibuat: $ROOT_DIR/app/build/outputs/apk/release/app-release.apk"
 else
-  "$ROOT_DIR/gradlew" :app:assembleDebug
+  "$GRADLE_CMD" :app:assembleDebug
   echo "APK Debug selesai dibuat: $ROOT_DIR/app/build/outputs/apk/debug/app-debug.apk"
 fi
