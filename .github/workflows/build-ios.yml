@@ -2,9 +2,29 @@ name: Build iOS IPA
 
 on:
   push:
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ios.yml"
+      - "package.json"
+      - "capacitor.config.*"
   pull_request:
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ios.yml"
+      - "package.json"
+      - "capacitor.config.*"
   workflow_dispatch:
     inputs:
+      runner:
+        description: "Runner macOS (ganti jika satu pool macOS sedang penuh/gangguan)"
+        required: false
+        default: "macos-15"
+        type: choice
+        options:
+          - macos-15
+          - macos-14
+          - macos-latest
+          - macos-15-intel
       export_method:
         description: "Metode export IPA (jika signing secrets sudah diisi)"
         required: false
@@ -16,13 +36,18 @@ on:
           - app-store-connect
           - enterprise
 
+concurrency:
+  group: build-ios-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 jobs:
   build-ios:
     name: Build WalkieNet iOS (iPhone & iPad)
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
