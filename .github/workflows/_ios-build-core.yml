@@ -1,0 +1,312 @@
+name: iOS Build Core (Reusable)
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        required: true
+        type: string
+      export_method:
+        required: false
+        default: "ad-hoc"
+        type: string
+    outputs:
+      acquired:
+        description: "Whether a macOS hosted runner was acquired"
+        value: ${{ jobs.build-ios.outputs.acquired }}
+      signed_built:
+        description: "Whether a signed IPA was produced"
+        value: ${{ jobs.build-ios.outputs.signed_built }}
+
+jobs:
+  build-ios:
+    name: Build WalkieNet iOS (${{ inputs.runner }})
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 25
+    outputs:
+      acquired: ${{ steps.mark_acquired.outputs.acquired }}
+      signed_built: ${{ steps.signed_ipa.outputs.built }}
+
+    steps:
+      - name: Mark runner acquired
+        id: mark_acquired
+        shell: bash
+        run: echo "acquired=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate project directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d "ios" ] && [ -f "ios/WalkieNet.xcodeproj/project.pbxproj" ]; then
+            IOS_DIR="${{ github.workspace }}/ios"
+          else
+            FOUND_PBX="$(find . -maxdepth 4 -path '*/WalkieNet.xcodeproj/project.pbxproj' | head -n 1 || true)"
+            if [ -z "$FOUND_PBX" ]; then
+              echo "ERROR: Xcode project WalkieNet.xcodeproj tidak ditemukan."
+              exit 1
+            fi
+            IOS_DIR="$(cd "$(dirname "$(dirname "$FOUND_PBX")")" && pwd)"
+          fi
+          echo "IOS_DIR=$IOS_DIR" >> "$GITHUB_ENV"
+          echo "Using iOS directory: $IOS_DIR"
+
+      - name: Select latest Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          swift --version
+
+      - name: Set up Node.js & Capacitor sync (when package.json exists)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run web build & Capacitor iOS sync (if Capacitor project)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f "package.json" ]; then
+            echo "package.json detected; installing dependencies and running production build..."
+            npm ci || npm install
+            npm run build --if-present
+            if [ -f "capacitor.config.ts" ] || [ -f "capacitor.config.json" ] || [ -f "capacitor.config.js" ]; then
+              npx cap sync ios
+            fi
+          else
+            echo "Native Android + Native Swift/SwiftUI project detected (no Capacitor/package.json). Skipping npm build & cap sync."
+          fi
+
+      - name: Install CocoaPods dependencies (if Podfile declares pods)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$IOS_DIR"
+          if [ -f "Podfile" ] && grep -qE '^\s*pod\s+' Podfile; then
+            if ! command -v pod >/dev/null 2>&1; then
+              brew install cocoapods
+            fi
+            pod --version
+            pod install --repo-update || pod install
+          else
+            echo "Podfile does not declare external pods (using native Apple frameworks). Skipping pod install."
+            rm -rf WalkieNet.xcworkspace Pods
+          fi
+
+      - name: Determine Xcode container flag (.xcworkspace or .xcodeproj)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$IOS_DIR"
+          if [ -d "WalkieNet.xcworkspace" ]; then
+            echo "XCODE_CONTAINER_FLAG=-workspace" >> "$GITHUB_ENV"
+            echo "XCODE_CONTAINER_NAME=WalkieNet.xcworkspace" >> "$GITHUB_ENV"
+          else
+            echo "XCODE_CONTAINER_FLAG=-project" >> "$GITHUB_ENV"
+            echo "XCODE_CONTAINER_NAME=WalkieNet.xcodeproj" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run iOS Unit Tests on Simulator
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$IOS_DIR"
+          SIM_ID="$(xcrun simctl list devices available | grep -E 'iPhone (16|15|14)' | head -n 1 | grep -oE '[A-F0-9-]{36}' || true)"
+          if [ -z "$SIM_ID" ]; then
+            SIM_ID="$(xcrun simctl list devices available | grep 'iPhone' | head -n 1 | grep -oE '[A-F0-9-]{36}' || true)"
+          fi
+          if [ -n "$SIM_ID" ]; then
+            echo "Running tests on simulator: $SIM_ID"
+            xcodebuild "$XCODE_CONTAINER_FLAG" "$XCODE_CONTAINER_NAME" \
+              -scheme WalkieNet \
+              -sdk iphonesimulator \
+              -destination "id=$SIM_ID" \
+              CODE_SIGNING_ALLOWED=NO \
+              test
+          else
+            echo "No available iPhone simulator found; skipping simulator tests."
+          fi
+
+      - name: Build Unsigned iOS App & Unsigned IPA (Verification Mode)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$IOS_DIR"
+          rm -rf build-unsigned "${{ github.workspace }}/dist-ipa-unsigned"
+          mkdir -p "${{ github.workspace }}/dist-ipa-unsigned"
+
+          xcodebuild "$XCODE_CONTAINER_FLAG" "$XCODE_CONTAINER_NAME" \
+            -scheme WalkieNet \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build-unsigned \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+
+          APP_PATH="$(find build-unsigned -name 'WalkieNet.app' -type d | head -n 1 || true)"
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: WalkieNet.app tidak ditemukan setelah unsigned build."
+            exit 1
+          fi
+
+          rm -rf build-unsigned/Payload
+          mkdir -p build-unsigned/Payload
+          cp -R "$APP_PATH" build-unsigned/Payload/WalkieNet.app
+          (cd build-unsigned && zip -qr "${{ github.workspace }}/dist-ipa-unsigned/WalkieNet-unsigned.ipa" Payload)
+          ls -lh "${{ github.workspace }}/dist-ipa-unsigned/WalkieNet-unsigned.ipa"
+
+      - name: Upload Unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WalkieNet-unsigned-ipa
+          path: dist-ipa-unsigned/WalkieNet-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Build Signed iOS IPA (when Apple signing secrets are configured)
+        id: signed_ipa
+        shell: bash
+        env:
+          IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID }}
+          EXPORT_METHOD: ${{ inputs.export_method || 'ad-hoc' }}
+        run: |
+          set -euo pipefail
+          if [ -z "$IOS_CERTIFICATE_BASE64" ] || [ -z "$IOS_CERTIFICATE_PASSWORD" ] || [ -z "$IOS_PROVISIONING_PROFILE_BASE64" ]; then
+            echo "Apple signing secrets (IOS_CERTIFICATE_BASE64, IOS_CERTIFICATE_PASSWORD, IOS_PROVISIONING_PROFILE_BASE64) belum diatur; melewati signed IPA."
+            echo "built=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          cd "$IOS_DIR"
+          SIGN_TMP="$(mktemp -d)"
+          KEYCHAIN_PATH="$SIGN_TMP/ci-signing.keychain-db"
+          KEYCHAIN_PASS="$(openssl rand -hex 16)"
+          CERT_PATH="$SIGN_TMP/cert.p12"
+          PROFILE_PATH="$SIGN_TMP/profile.mobileprovision"
+          PROFILE_PLIST="$SIGN_TMP/profile.plist"
+
+          echo "$IOS_CERTIFICATE_BASE64" | base64 --decode > "$CERT_PATH"
+          echo "$IOS_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$PROFILE_PATH"
+
+          security cms -D -i "$PROFILE_PATH" > "$PROFILE_PLIST"
+          PROFILE_UUID="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$PROFILE_PLIST")"
+          PROFILE_NAME="$(/usr/libexec/PlistBuddy -c 'Print :Name' "$PROFILE_PLIST")"
+          EXTRACTED_TEAM_ID="$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$PROFILE_PLIST" 2>/dev/null || true)"
+          APP_IDENTIFIER_PREFIXED="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$PROFILE_PLIST" 2>/dev/null || true)"
+
+          TEAM_ID="${APPLE_TEAM_ID:-$EXTRACTED_TEAM_ID}"
+          if [ -z "$TEAM_ID" ]; then
+            echo "ERROR: APPLE_TEAM_ID tidak ditemukan di secrets maupun provisioning profile."
+            exit 1
+          fi
+
+          BUNDLE_ID="${IOS_BUNDLE_ID:-}"
+          if [ -z "$BUNDLE_ID" ] && [ -n "$APP_IDENTIFIER_PREFIXED" ] && [[ "$APP_IDENTIFIER_PREFIXED" != *"*"* ]]; then
+            BUNDLE_ID="${APP_IDENTIFIER_PREFIXED#*.}"
+          fi
+          BUNDLE_ID="${BUNDLE_ID:-com.aistudio.walkietalkie.voprkx}"
+
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$IOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+
+          SIGNING_IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep -E 'Apple (Distribution|Development)|iPhone (Distribution|Developer)' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+          if [ -z "$SIGNING_IDENTITY" ]; then
+            SIGNING_IDENTITY="Apple Distribution"
+          fi
+
+          sed 's/^          //' > "$SIGN_TMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>${EXPORT_METHOD}</string>
+            <key>teamID</key>
+            <string>${TEAM_ID}</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>signingCertificate</key>
+            <string>${SIGNING_IDENTITY}</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>${BUNDLE_ID}</key>
+              <string>${PROFILE_NAME}</string>
+            </dict>
+          </dict>
+          </plist>
+          EOF
+
+          rm -rf build-signed "${{ github.workspace }}/dist-ipa-signed"
+          mkdir -p "${{ github.workspace }}/dist-ipa-signed"
+
+          xcodebuild "$XCODE_CONTAINER_FLAG" "$XCODE_CONTAINER_NAME" \
+            -scheme WalkieNet \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath build-signed/WalkieNet.xcarchive \
+            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="$SIGNING_IDENTITY" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
+            OTHER_CODE_SIGN_FLAGS="--keychain $KEYCHAIN_PATH" \
+            clean archive
+
+          xcodebuild -exportArchive \
+            -archivePath build-signed/WalkieNet.xcarchive \
+            -exportOptionsPlist "$SIGN_TMP/ExportOptions.plist" \
+            -exportPath build-signed/export
+
+          EXPORTED_IPA="$(find build-signed/export -name '*.ipa' | head -n 1 || true)"
+          if [ -z "$EXPORTED_IPA" ]; then
+            echo "ERROR: File IPA signed tidak dihasilkan oleh xcodebuild -exportArchive."
+            exit 1
+          fi
+
+          cp "$EXPORTED_IPA" "${{ github.workspace }}/dist-ipa-signed/WalkieNet-signed.ipa"
+          ls -lh "${{ github.workspace }}/dist-ipa-signed/WalkieNet-signed.ipa"
+
+          security delete-keychain "$KEYCHAIN_PATH" || true
+          rm -rf "$SIGN_TMP"
+          echo "built=true" >> "$GITHUB_OUTPUT"
+
+      - name: Cleanup temporary signing files
+        if: always()
+        shell: bash
+        run: |
+          rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/"*.mobileprovision || true
+
+      - name: Upload Signed IPA artifact
+        if: steps.signed_ipa.outputs.built == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: WalkieNet-signed-ipa
+          path: dist-ipa-signed/WalkieNet-signed.ipa
+          if-no-files-found: error
+
+      - name: Stage IPA for tag release
+        if: startsWith(github.ref, 'refs/tags/v') && steps.signed_ipa.outputs.built == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-ipas
+          path: dist-ipa-signed/*.ipa
