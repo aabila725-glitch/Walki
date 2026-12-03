@@ -10,6 +10,10 @@ on:
         required: false
         default: "ad-hoc"
         type: string
+      publish_release:
+        required: false
+        default: false
+        type: boolean
     outputs:
       acquired:
         description: "Whether a macOS hosted runner was acquired"
@@ -308,9 +312,61 @@ jobs:
           path: dist-ipa-signed/WalkieNet-signed.ipa
           if-no-files-found: error
 
-      - name: Stage IPA for tag release
-        if: startsWith(github.ref, 'refs/tags/v') && steps.signed_ipa.outputs.built == 'true'
+      - name: Prepare direct IPA & OTA manifest for GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
+        shell: bash
+        env:
+          IOS_BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID }}
+        run: |
+          set -euo pipefail
+          RELEASE_DIR="${{ github.workspace }}/dist-release"
+          mkdir -p "$RELEASE_DIR"
+          cp "${{ github.workspace }}/dist-ipa-unsigned/WalkieNet-unsigned.ipa" "$RELEASE_DIR/WalkieNet-unsigned.ipa"
+
+          if [ "${{ steps.signed_ipa.outputs.built }}" = "true" ] && [ -f "${{ github.workspace }}/dist-ipa-signed/WalkieNet-signed.ipa" ]; then
+            cp "${{ github.workspace }}/dist-ipa-signed/WalkieNet-signed.ipa" "$RELEASE_DIR/WalkieNet-signed.ipa"
+            TAG_NAME="${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('ios-build-{0}', github.run_number) }}"
+            BUNDLE_ID="${IOS_BUNDLE_ID:-com.aistudio.walkietalkie.voprkx}"
+            IPA_URL="https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/WalkieNet-signed.ipa"
+            sed 's/^            //' > "$RELEASE_DIR/manifest.plist" <<EOF
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+            <dict>
+              <key>items</key>
+              <array>
+                <dict>
+                  <key>assets</key>
+                  <array>
+                    <dict>
+                      <key>kind</key>
+                      <string>software-package</string>
+                      <key>url</key>
+                      <string>${IPA_URL}</string>
+                    </dict>
+                  </array>
+                  <key>metadata</key>
+                  <dict>
+                    <key>bundle-identifier</key>
+                    <string>${BUNDLE_ID}</string>
+                    <key>bundle-version</key>
+                    <string>1.0</string>
+                    <key>kind</key>
+                    <string>software</string>
+                    <key>title</key>
+                    <string>WalkieNet</string>
+                  </dict>
+                </dict>
+              </array>
+            </dict>
+            </plist>
+            EOF
+          fi
+          ls -lh "$RELEASE_DIR"
+
+      - name: Stage IPAs for GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
         uses: actions/upload-artifact@v4
         with:
           name: release-ipas
-          path: dist-ipa-signed/*.ipa
+          path: dist-release/*

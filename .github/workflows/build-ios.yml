@@ -39,6 +39,11 @@ on:
           - development
           - app-store-connect
           - enterprise
+      publish_release:
+        description: "Terbitkan .ipa langsung ke GitHub Releases (tanpa bungkus .zip)"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: build-ios-${{ github.ref }}
@@ -54,6 +59,7 @@ jobs:
     with:
       runner: ${{ (inputs.runner && inputs.runner != 'auto') && inputs.runner || 'macos-15-intel' }}
       export_method: ${{ inputs.export_method || 'ad-hoc' }}
+      publish_release: ${{ inputs.publish_release == true }}
     secrets: inherit
 
   build_fallback_macos26_intel:
@@ -64,6 +70,7 @@ jobs:
     with:
       runner: macos-26-intel
       export_method: ${{ inputs.export_method || 'ad-hoc' }}
+      publish_release: ${{ inputs.publish_release == true }}
     secrets: inherit
 
   build_fallback_macos15:
@@ -74,6 +81,7 @@ jobs:
     with:
       runner: macos-15
       export_method: ${{ inputs.export_method || 'ad-hoc' }}
+      publish_release: ${{ inputs.publish_release == true }}
     secrets: inherit
 
   build_fallback_macos26:
@@ -84,25 +92,28 @@ jobs:
     with:
       runner: macos-26
       export_method: ${{ inputs.export_method || 'ad-hoc' }}
+      publish_release: ${{ inputs.publish_release == true }}
     secrets: inherit
 
   release-ios:
-    name: Publish Signed iOS IPA Release
+    name: Publish iOS IPA Release
     needs: [build_primary, build_fallback_macos26_intel, build_fallback_macos15, build_fallback_macos26]
-    if: always() && startsWith(github.ref, 'refs/tags/v') && (needs.build_primary.result == 'success' || needs.build_fallback_macos26_intel.result == 'success' || needs.build_fallback_macos15.result == 'success' || needs.build_fallback_macos26.result == 'success')
+    if: always() && (startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true) && (needs.build_primary.result == 'success' || needs.build_fallback_macos26_intel.result == 'success' || needs.build_fallback_macos15.result == 'success' || needs.build_fallback_macos26.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Download built IPA
+      - name: Download built IPAs
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: release-ipas
-          path: dist-ipa-signed
+          path: dist-release
 
       - name: Attach IPA to GitHub Release
-        if: hashFiles('dist-ipa-signed/*.ipa') != ''
+        if: hashFiles('dist-release/*') != ''
         uses: softprops/action-gh-release@v2
         with:
-          files: dist-ipa-signed/*.ipa
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('ios-build-{0}', github.run_number) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('WalkieNet iOS Build #{0}', github.run_number) }}
+          files: dist-release/*
