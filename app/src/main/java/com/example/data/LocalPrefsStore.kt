@@ -21,7 +21,8 @@ data class LocalWalkiePrefs(
     val savedGroups: List<SavedGroup> = emptyList(),
     val activeChannelCode: String? = null,
     val rogerBeepEnabled: Boolean = true,
-    val speakerphoneEnabled: Boolean = true
+    val speakerphoneEnabled: Boolean = true,
+    val backgroundStandbyEnabled: Boolean = true
 )
 
 class LocalPrefsStore(private val context: Context) {
@@ -33,6 +34,7 @@ class LocalPrefsStore(private val context: Context) {
         val KEY_ACTIVE_CHANNEL = stringPreferencesKey("active_channel_code")
         val KEY_ROGER_BEEP = booleanPreferencesKey("roger_beep_enabled")
         val KEY_SPEAKERPHONE = booleanPreferencesKey("speakerphone_enabled")
+        val KEY_BACKGROUND_STANDBY = booleanPreferencesKey("background_standby_enabled")
     }
 
     val prefsFlow: Flow<LocalWalkiePrefs> = context.walkieDataStore.data.map { prefs ->
@@ -42,7 +44,8 @@ class LocalPrefsStore(private val context: Context) {
             savedGroups = decodeGroups(prefs[KEY_SAVED_GROUPS].orEmpty()),
             activeChannelCode = prefs[KEY_ACTIVE_CHANNEL]?.takeIf { it.isNotBlank() },
             rogerBeepEnabled = prefs[KEY_ROGER_BEEP] ?: true,
-            speakerphoneEnabled = prefs[KEY_SPEAKERPHONE] ?: true
+            speakerphoneEnabled = prefs[KEY_SPEAKERPHONE] ?: true,
+            backgroundStandbyEnabled = prefs[KEY_BACKGROUND_STANDBY] ?: true
         )
     }
 
@@ -130,6 +133,10 @@ class LocalPrefsStore(private val context: Context) {
 
     suspend fun setSpeakerphone(enabled: Boolean) {
         context.walkieDataStore.edit { it[KEY_SPEAKERPHONE] = enabled }
+    }
+
+    suspend fun setBackgroundStandby(enabled: Boolean) {
+        context.walkieDataStore.edit { it[KEY_BACKGROUND_STANDBY] = enabled }
     }
 
     private fun encodeGroups(groups: List<SavedGroup>): String {

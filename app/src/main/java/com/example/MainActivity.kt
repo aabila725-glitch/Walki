@@ -8,8 +8,7 @@ import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.AP
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.audio.WalkieAudioEngine
-import com.example.data.LocalPrefsStore
+import com.example.service.WalkieRadioRuntime
 import com.example.ui.WalkieScreen
 import com.example.ui.WalkieViewModel
 import com.example.ui.theme.WalkieNetTheme
@@ -27,8 +26,7 @@ class MainActivity : ComponentActivity() {
                                 "APPLICATION_KEY missing from CreationExtras"
                             }
                             WalkieViewModel(
-                                prefsStore = LocalPrefsStore(app.applicationContext),
-                                audioEngine = WalkieAudioEngine(app.applicationContext)
+                                runtime = WalkieRadioRuntime.getInstance(app.applicationContext)
                             )
                         }
                     }

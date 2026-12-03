@@ -1,41 +1,55 @@
 # WalkieNet — Android Walkie-Talkie
 
-Panduan singkat untuk membangun file **APK Android** secara otomatis di **GitHub Actions**.
+Panduan lengkap untuk membangun file **APK Android** baik lewat **GitHub Actions** maupun langsung di komputer (**Windows, Linux, macOS**).
 
-## 1. Cara Build APK Debug di GitHub (Langsung Siap Pakai)
+## 1. Build APK Otomatis di GitHub (Paling Mudah)
 
-Workflow sudah tersedia di `.github/workflows/build-apk.yml` dan otomatis berjalan saat:
-- Push ke branch `main` atau `master`
-- Pull Request ke `main` atau `master`
-- Push tag versi (misalnya `v1.0.0`) untuk membuat **GitHub Release**
-- Dijalankan manual lewat tab **Actions → Build Android APK → Run workflow**
+Tidak perlu install Android Studio atau Android SDK di komputer Anda. Workflow di `.github/workflows/build-apk.yml` akan otomatis:
+- Menyiapkan JDK 21 dan Android SDK (`platform-tools`, `platforms;android-36.1`, `build-tools;36.0.0`)
+- Menyiapkan `debug.keystore` dari `debug.keystore.base64`
+- Menjalankan unit test dan membangun APK
 
-Setelah workflow selesai:
-1. Buka tab **Actions** pada repositori GitHub Anda.
-2. Pilih workflow run terbaru yang berstatus hijau.
-3. Unduh **WalkieNet-debug-apk** di bagian **Artifacts**, lalu ekstrak `WalkieNet-debug.apk` untuk diinstal di HP Android.
+Cara menjalankan di GitHub:
+1. Push repositori ini ke GitHub (`main` / `master`), atau buka tab **Actions → Build Android APK → Run workflow**.
+2. Setelah workflow selesai (hijau), buka bagian **Artifacts** lalu unduh **WalkieNet-debug-apk**.
+3. Ekstrak `WalkieNet-debug.apk` dan instal di HP Android Anda.
 
-## 2. Opsional: Build APK Release Bertanda Tangan (Signed Release APK)
+## 2. Build APK di Komputer Lokal
 
-Jika ingin GitHub juga menghasilkan `WalkieNet-release.apk`, buat keystore dengan alias `upload` lalu simpan ke **Settings → Secrets and variables → Actions**:
+Kebutuhan minimal: **Java JDK 17 atau JDK 21**.
 
+### Linux / macOS / GitHub Codespaces
+```bash
+bash scripts/build-apk.sh
+```
+Script akan otomatis mengecek/memasang Android SDK bila belum ada, menyiapkan `debug.keystore`, dan membuat `app/build/outputs/apk/debug/app-debug.apk`.
+
+### Windows (CMD / PowerShell)
+Pastikan Android SDK / Android Studio sudah terpasang (atau `ANDROID_HOME` sudah diset), lalu jalankan:
+```bat
+scripts\build-apk.bat
+```
+Atau langsung lewat Gradle wrapper:
+```bat
+gradlew.bat :app:assembleDebug
+```
+Hasil APK berada di `app\build\outputs\apk\debug\app-debug.apk`.
+
+## 3. Opsional: Build Release APK (Signed)
+
+Buat keystore release dengan alias `upload`:
 ```bash
 keytool -genkeypair -v -keystore my-upload-key.jks -alias upload \
   -keyalg RSA -keysize 2048 -validity 10000
-base64 -w 0 my-upload-key.jks
 ```
 
-Tambahkan 3 Repository Secrets berikut di GitHub:
-- `RELEASE_KEYSTORE_BASE64`: hasil base64 dari `my-upload-key.jks`
-- `STORE_PASSWORD`: password keystore
-- `KEY_PASSWORD`: password key alias `upload`
-
-## 3. Cara Build Lokal
-
-```bash
-base64 -d debug.keystore.base64 > debug.keystore
-chmod +x gradlew
-./gradlew assembleDebug
-```
-
-Hasil APK lokal berada di `app/build/outputs/apk/debug/app-debug.apk`.
+- **Untuk GitHub Actions**, encode ke base64 (`base64 -w 0 my-upload-key.jks`) lalu simpan ke **Settings → Secrets and variables → Actions**:
+  - `RELEASE_KEYSTORE_BASE64`
+  - `STORE_PASSWORD`
+  - `KEY_PASSWORD`
+- **Untuk build lokal**:
+  ```bash
+  export STORE_PASSWORD="password_anda"
+  export KEY_PASSWORD="password_anda"
+  bash scripts/build-apk.sh release
+  ```

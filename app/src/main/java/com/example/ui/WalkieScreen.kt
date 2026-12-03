@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -57,6 +58,7 @@ import androidx.compose.material.icons.rounded.MicNone
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PhoneInTalk
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Settings
@@ -66,6 +68,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -75,9 +78,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -104,6 +110,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.ChannelMember
@@ -144,6 +153,14 @@ fun WalkieScreen(
         )
     }
 
+    var hasNotificationPermission by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -152,6 +169,47 @@ fun WalkieScreen(
             scope.launch {
                 snackbarHostState.showSnackbar("Izin mikrofon diperlukan untuk berbicara.")
             }
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotificationPermission = granted
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                viewModel.stopTalking()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    var askedNotificationOnce by remember { mutableStateOf(false) }
+    LaunchedEffect(data.activeGroup?.channelCode, data.backgroundStandbyEnabled) {
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasNotificationPermission &&
+            !askedNotificationOnce &&
+            data.activeGroup != null &&
+            data.backgroundStandbyEnabled
+        ) {
+            askedNotificationOnce = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val onToggleStandbyWithPermission: () -> Unit = {
+        val turningOn = !data.backgroundStandbyEnabled
+        viewModel.toggleBackgroundStandby()
+        if (turningOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
@@ -209,10 +267,13 @@ fun WalkieScreen(
                                     brokerLabel = data.brokerLabel,
                                     rogerBeepEnabled = data.rogerBeepEnabled,
                                     speakerphoneEnabled = data.speakerphoneEnabled,
+                                    backgroundStandbyEnabled = data.backgroundStandbyEnabled,
+                                    hasActiveGroup = data.activeGroup != null,
                                     onEditCallsign = { showCallsignDialog = true },
                                     onReconnect = viewModel::reconnectInternet,
                                     onToggleRogerBeep = viewModel::toggleRogerBeep,
-                                    onToggleSpeaker = viewModel::toggleSpeakerphone
+                                    onToggleSpeaker = viewModel::toggleSpeakerphone,
+                                    onToggleBackgroundStandby = onToggleStandbyWithPermission
                                 )
                                 ActiveGroupCard(
                                     group = data.activeGroup,
@@ -284,10 +345,13 @@ fun WalkieScreen(
                                 brokerLabel = data.brokerLabel,
                                 rogerBeepEnabled = data.rogerBeepEnabled,
                                 speakerphoneEnabled = data.speakerphoneEnabled,
+                                backgroundStandbyEnabled = data.backgroundStandbyEnabled,
+                                hasActiveGroup = data.activeGroup != null,
                                 onEditCallsign = { showCallsignDialog = true },
                                 onReconnect = viewModel::reconnectInternet,
                                 onToggleRogerBeep = viewModel::toggleRogerBeep,
-                                onToggleSpeaker = viewModel::toggleSpeakerphone
+                                onToggleSpeaker = viewModel::toggleSpeakerphone,
+                                onToggleBackgroundStandby = onToggleStandbyWithPermission
                             )
 
                             ActiveGroupCard(
@@ -444,10 +508,13 @@ private fun TopRadioHeader(
     brokerLabel: String,
     rogerBeepEnabled: Boolean,
     speakerphoneEnabled: Boolean,
+    backgroundStandbyEnabled: Boolean,
+    hasActiveGroup: Boolean,
     onEditCallsign: () -> Unit,
     onReconnect: () -> Unit,
     onToggleRogerBeep: () -> Unit,
-    onToggleSpeaker: () -> Unit
+    onToggleSpeaker: () -> Unit,
+    onToggleBackgroundStandby: () -> Unit
 ) {
     val connColor = when (connectionState) {
         BrokerConnectionState.CONNECTED -> SignalEmerald
@@ -471,97 +538,163 @@ private fun TopRadioHeader(
         border = BorderStroke(1.dp, PanelBorder),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Column(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onEditCallsign)
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                        .testTag("edit_callsign_trigger")
+                        .weight(1f)
+                        .padding(end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = callsign,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = stringResource(R.string.edit_callsign),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(15.dp)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onEditCallsign)
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .testTag("edit_callsign_trigger")
+                    ) {
+                        Text(
+                            text = callsign,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = stringResource(R.string.edit_callsign),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onReconnect)
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .testTag("connection_status_chip")
+                    ) {
+                        Icon(
+                            imageVector = connIcon,
+                            contentDescription = connText,
+                            tint = connColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = connText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = connColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onReconnect)
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                        .testTag("connection_status_chip")
-                ) {
-                    Icon(
-                        imageVector = connIcon,
-                        contentDescription = connText,
-                        tint = connColor,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = connText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = connColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilledTonalIconButton(
+                        onClick = onToggleSpeaker,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = if (speakerphoneEnabled) SignalEmerald.copy(alpha = 0.16f) else PanelElevated,
+                            contentColor = if (speakerphoneEnabled) SignalEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        modifier = Modifier.testTag("speaker_toggle_button")
+                    ) {
+                        Icon(
+                            imageVector = if (speakerphoneEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.Rounded.Hearing,
+                            contentDescription = stringResource(
+                                if (speakerphoneEnabled) R.string.speaker_mode else R.string.earpiece_mode
+                            )
+                        )
+                    }
+
+                    FilledTonalIconButton(
+                        onClick = onToggleRogerBeep,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = if (rogerBeepEnabled) SignalOrange.copy(alpha = 0.16f) else PanelElevated,
+                            contentColor = if (rogerBeepEnabled) SignalOrange else MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        modifier = Modifier.testTag("roger_beep_toggle_button")
+                    ) {
+                        Icon(
+                            imageVector = if (rogerBeepEnabled) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
+                            contentDescription = stringResource(R.string.roger_beep)
+                        )
+                    }
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilledTonalIconButton(
-                    onClick = onToggleSpeaker,
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = if (speakerphoneEnabled) SignalEmerald.copy(alpha = 0.16f) else PanelElevated,
-                        contentColor = if (speakerphoneEnabled) SignalEmerald else MaterialTheme.colorScheme.onSurfaceVariant
-                    ),
-                    modifier = Modifier.testTag("speaker_toggle_button")
-                ) {
-                    Icon(
-                        imageVector = if (speakerphoneEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.Rounded.Hearing,
-                        contentDescription = stringResource(
-                            if (speakerphoneEnabled) R.string.speaker_mode else R.string.earpiece_mode
-                        )
-                    )
-                }
+            HorizontalDivider(color = PanelBorder.copy(alpha = 0.7f))
 
-                FilledTonalIconButton(
-                    onClick = onToggleRogerBeep,
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = if (rogerBeepEnabled) SignalOrange.copy(alpha = 0.16f) else PanelElevated,
-                        contentColor = if (rogerBeepEnabled) SignalOrange else MaterialTheme.colorScheme.onSurfaceVariant
-                    ),
-                    modifier = Modifier.testTag("roger_beep_toggle_button")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleBackgroundStandby)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("background_standby_row"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = if (rogerBeepEnabled) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
-                        contentDescription = stringResource(R.string.roger_beep)
+                        imageVector = Icons.Rounded.PowerSettingsNew,
+                        contentDescription = stringResource(
+                            if (backgroundStandbyEnabled) R.string.background_standby_on else R.string.background_standby_off
+                        ),
+                        tint = if (backgroundStandbyEnabled) SignalEmerald else TextMuted,
+                        modifier = Modifier.size(18.dp)
                     )
+                    Column {
+                        Text(
+                            text = if (backgroundStandbyEnabled) {
+                                stringResource(R.string.background_standby_on)
+                            } else {
+                                stringResource(R.string.background_standby_off)
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (backgroundStandbyEnabled) SignalEmerald else MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = when {
+                                backgroundStandbyEnabled && hasActiveGroup ->
+                                    "Aktif • Suara grup tetap masuk walau keluar aplikasi"
+                                backgroundStandbyEnabled ->
+                                    "Siaga • Aktif otomatis saat masuk grup"
+                                else ->
+                                    "Radio berhenti saat Anda keluar aplikasi"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
+                Switch(
+                    checked = backgroundStandbyEnabled,
+                    onCheckedChange = { onToggleBackgroundStandby() },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = ChassisDeep,
+                        checkedTrackColor = SignalEmerald,
+                        uncheckedThumbColor = TextMuted,
+                        uncheckedTrackColor = PanelElevated,
+                        uncheckedBorderColor = PanelBorder
+                    ),
+                    modifier = Modifier.testTag("background_standby_switch")
+                )
             }
         }
     }

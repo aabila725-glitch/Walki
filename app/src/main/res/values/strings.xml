@@ -14,4 +14,9 @@
     <string name="recent_transmissions_title">Aktivitas Suara</string>
     <string name="edit_callsign">Ubah Callsign</string>
     <string name="mic_rationale">WalkieNet membutuhkan akses mikrofon agar Anda dapat berbicara langsung ke teman di grup yang sama.</string>
+    <string name="background_standby_on">Tetap ON di Latar</string>
+    <string name="background_standby_off">Hanya Saat Dibuka</string>
+    <string name="notif_channel_name">Siaga Radio WalkieNet</string>
+    <string name="notif_channel_desc">Menjaga koneksi grup dan penerimaan suara tetap aktif meski keluar dari aplikasi.</string>
+    <string name="notif_action_turn_off">Matikan</string>
 </resources>

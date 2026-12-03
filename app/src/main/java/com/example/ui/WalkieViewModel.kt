@@ -1,29 +1,13 @@
 package com.example.ui
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import com.example.audio.WalkieAudioEngine
 import com.example.data.ChannelMember
-import com.example.data.IncomingAudioChunk
-import com.example.data.LocalPrefsStore
-import com.example.data.LocalWalkiePrefs
 import com.example.data.PublicGroupSummary
 import com.example.data.SavedGroup
 import com.example.data.TransmissionLogItem
 import com.example.network.BrokerConnectionState
-import com.example.network.WalkieInternetTransport
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
+import com.example.service.WalkieRadioRuntime
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import java.util.UUID
 import kotlin.random.Random
 
 enum class RadioStatus {
@@ -52,6 +36,7 @@ data class WalkieConsoleUiState(
     val txElapsedMillis: Long = 0L,
     val rogerBeepEnabled: Boolean = true,
     val speakerphoneEnabled: Boolean = true,
+    val backgroundStandbyEnabled: Boolean = true,
     val isJoiningGroup: Boolean = false,
     val joinLookupFailedCode: String? = null,
     val newlyCreatedGroup: SavedGroup? = null,
@@ -61,570 +46,60 @@ data class WalkieConsoleUiState(
 )
 
 class WalkieViewModel(
-    private val prefsStore: LocalPrefsStore,
-    private val audioEngine: WalkieAudioEngine
+    private val runtime: WalkieRadioRuntime
 ) : ViewModel() {
 
-    private var transport: WalkieInternetTransport? = null
-    private val _connectionState = MutableStateFlow(BrokerConnectionState.DISCONNECTED)
-    private val _brokerLabel = MutableStateFlow("")
-    private val _groupMembers = MutableStateFlow<List<ChannelMember>>(emptyList())
-    private val _publicGroups = MutableStateFlow<List<PublicGroupSummary>>(emptyList())
-
-    private val _isTransmitting = MutableStateFlow(false)
-    private val _isReceiving = MutableStateFlow(false)
-    private val _receivingCallsign = MutableStateFlow("")
-    private val _remoteBusySpeakerId = MutableStateFlow("")
-    private val _remoteBusyCallsign = MutableStateFlow("")
-    private val _txElapsedMillis = MutableStateFlow(0L)
-
-    private val _isJoiningGroup = MutableStateFlow(false)
-    private val _joinLookupFailedCode = MutableStateFlow<String?>(null)
-    private val _newlyCreatedGroup = MutableStateFlow<SavedGroup?>(null)
-    private val _statusMessage = MutableStateFlow<String?>(null)
-    private val _errorMessage = MutableStateFlow<String?>(null)
-    private val _transmissionLogs = MutableStateFlow<List<TransmissionLogItem>>(emptyList())
-
-    private val playbackQueue = Channel<IncomingAudioChunk>(capacity = 128)
-    private var currentTxId: String? = null
-    private var txTimerJob: Job? = null
-    private var remoteBusyTimeoutJob: Job? = null
-    private var txStartTimeMs: Long = 0L
-    private var tunedChannelCode: String? = null
-
-    val uiState: StateFlow<WalkieConsoleUiState> = combine(
-        prefsStore.prefsFlow,
-        _connectionState,
-        _brokerLabel,
-        _groupMembers,
-        _publicGroups,
-        combine(_isTransmitting, _isReceiving, _receivingCallsign, _remoteBusySpeakerId, _remoteBusyCallsign) { tx, rx, rxName, busyId, busyName ->
-            RadioFlags(tx, rx, rxName, busyId, busyName)
-        },
-        combine(audioEngine.micLevel, audioEngine.speakerLevel, _txElapsedMillis) { mic, spk, elapsed ->
-            Triple(mic, spk, elapsed)
-        },
-        combine(
-            _isJoiningGroup,
-            _joinLookupFailedCode,
-            _newlyCreatedGroup,
-            _statusMessage,
-            _errorMessage
-        ) { joining, lookupFail, created, msg, err ->
-            GroupDialogFlags(joining, lookupFail, created, msg, err)
-        },
-        _transmissionLogs
-    ) { arr ->
-        val prefs = arr[0] as LocalWalkiePrefs
-        val conn = arr[1] as BrokerConnectionState
-        val broker = arr[2] as String
-        @Suppress("UNCHECKED_CAST")
-        val members = arr[3] as List<ChannelMember>
-        @Suppress("UNCHECKED_CAST")
-        val pubGroups = arr[4] as List<PublicGroupSummary>
-        val flags = arr[5] as RadioFlags
-        @Suppress("UNCHECKED_CAST")
-        val audio = arr[6] as Triple<Float, Float, Long>
-        val gFlags = arr[7] as GroupDialogFlags
-        @Suppress("UNCHECKED_CAST")
-        val logs = arr[8] as List<TransmissionLogItem>
-
-        val activeGroup = prefs.savedGroups.firstOrNull { it.channelCode == prefs.activeChannelCode }
-        val callsign = prefs.callsign.ifBlank { "Radio" }
-
-        val status = when {
-            activeGroup == null -> RadioStatus.NO_CHANNEL
-            conn != BrokerConnectionState.CONNECTED -> RadioStatus.OFFLINE
-            flags.isTransmitting -> RadioStatus.TRANSMITTING
-            flags.isReceiving -> RadioStatus.RECEIVING
-            flags.remoteBusyId.isNotEmpty() -> RadioStatus.BUSY
-            else -> RadioStatus.STANDBY
-        }
-
-        val speakerLabel = when {
-            flags.isTransmitting -> callsign
-            flags.isReceiving -> flags.receivingCallsign
-            flags.remoteBusyId.isNotEmpty() -> flags.remoteBusyCallsign
-            else -> ""
-        }
-
-        WalkieConsoleUiState(
-            isReady = prefs.clientId.isNotBlank(),
-            clientId = prefs.clientId,
-            callsign = callsign,
-            connectionState = conn,
-            brokerLabel = broker,
-            savedGroups = prefs.savedGroups,
-            publicGroups = pubGroups,
-            activeGroup = activeGroup,
-            groupMembers = members,
-            radioStatus = status,
-            activeSpeakerCallsign = speakerLabel,
-            micLevel = audio.first,
-            speakerLevel = audio.second,
-            txElapsedMillis = audio.third,
-            rogerBeepEnabled = prefs.rogerBeepEnabled,
-            speakerphoneEnabled = prefs.speakerphoneEnabled,
-            isJoiningGroup = gFlags.isJoining,
-            joinLookupFailedCode = gFlags.lookupFailedCode,
-            newlyCreatedGroup = gFlags.createdGroup,
-            statusMessage = gFlags.statusMessage,
-            errorMessage = gFlags.errorMessage,
-            transmissionLogs = logs
-        )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = WalkieConsoleUiState()
-    )
+    val uiState: StateFlow<WalkieConsoleUiState> = runtime.uiState
 
     init {
-        viewModelScope.launch {
-            val initialized = prefsStore.ensureInitialized()
-            audioEngine.setSpeakerphone(initialized.speakerphoneEnabled)
-
-            val net = WalkieInternetTransport(clientId = initialized.clientId)
-            transport = net
-            net.start(viewModelScope)
-
-            launch {
-                net.connectionState.collect { st ->
-                    _connectionState.value = st
-                    if (st == BrokerConnectionState.CONNECTED) {
-                        val current = uiState.value
-                        val active = current.activeGroup
-                        if (active != null) {
-                            net.tuneGroup(viewModelScope, active, current.callsign)
-                        }
-                    }
-                }
-            }
-            launch {
-                net.activeBrokerLabel.collect { _brokerLabel.value = it }
-            }
-            launch {
-                net.groupMembers.collect { _groupMembers.value = it }
-            }
-            launch {
-                net.publicGroups.collect { _publicGroups.value = it }
-            }
-            launch {
-                net.groupMetadataUpdates.collect { updatedGroup ->
-                    prefsStore.updateGroupMetadata(updatedGroup)
-                }
-            }
-            launch {
-                net.groupDissolvedEvents.collect { dissolvedCode ->
-                    val current = uiState.value.activeGroup
-                    if (current?.channelCode == dissolvedCode && current.creatorId != uiState.value.clientId) {
-                        prefsStore.removeGroup(dissolvedCode)
-                        _statusMessage.value = "Grup ${current.name} telah dibubarkan oleh admin."
-                    }
-                }
-            }
-            launch {
-                net.pttEvents.collect { event ->
-                    if (event.acquired) {
-                        _remoteBusySpeakerId.value = event.senderId
-                        _remoteBusyCallsign.value = event.callsign
-                        remoteBusyTimeoutJob?.cancel()
-                        remoteBusyTimeoutJob = launch {
-                            delay(24_000L)
-                            if (_remoteBusySpeakerId.value == event.senderId) {
-                                _remoteBusySpeakerId.value = ""
-                                _remoteBusyCallsign.value = ""
-                            }
-                        }
-                    } else if (_remoteBusySpeakerId.value == event.senderId) {
-                        _remoteBusySpeakerId.value = ""
-                        _remoteBusyCallsign.value = ""
-                    }
-                }
-            }
-            launch {
-                net.incomingAudio.collect { chunk ->
-                    playbackQueue.trySend(chunk)
-                }
-            }
-            launch {
-                prefsStore.prefsFlow.collect { prefs ->
-                    val targetGroup = prefs.savedGroups.firstOrNull { it.channelCode == prefs.activeChannelCode }
-                    val targetCode = targetGroup?.channelCode
-                    if (targetCode != tunedChannelCode) {
-                        tunedChannelCode = targetCode
-                        _remoteBusySpeakerId.value = ""
-                        _remoteBusyCallsign.value = ""
-                        net.tuneGroup(viewModelScope, targetGroup, prefs.callsign)
-                    }
-                }
-            }
-        }
-
-        startPlaybackConsumer()
+        runtime.onUiAttached()
     }
 
-    private fun startPlaybackConsumer() {
-        viewModelScope.launch {
-            var activeTxReceiveStart = 0L
-            var activeTxId: String? = null
-            var clearIdleJob: Job? = null
+    fun reconnectInternet() = runtime.reconnectInternet()
 
-            for (chunk in playbackQueue) {
-                clearIdleJob?.cancel()
-                _isReceiving.value = true
-                _receivingCallsign.value = chunk.senderCallsign
+    fun selectGroup(channelCode: String) = runtime.selectGroup(channelCode)
 
-                if (activeTxId != chunk.txId) {
-                    activeTxId = chunk.txId
-                    activeTxReceiveStart = System.currentTimeMillis()
-                }
+    fun createGroup(name: String, customCode: String, isPublic: Boolean) =
+        runtime.createGroup(name, customCode, isPublic)
 
-                if (chunk.adpcmBytes.isNotEmpty()) {
-                    audioEngine.playAdpcmBytes(viewModelScope, chunk.adpcmBytes)
-                }
-
-                if (chunk.finalChunk) {
-                    if (uiState.value.rogerBeepEnabled) {
-                        audioEngine.playRogerBeep()
-                    }
-                    val durationMs = (System.currentTimeMillis() - activeTxReceiveStart).coerceAtLeast(350L)
-                    appendLog(
-                        TransmissionLogItem(
-                            txId = chunk.txId,
-                            senderCallsign = chunk.senderCallsign,
-                            selfTransmission = false,
-                            durationMillis = durationMs,
-                            timestampMillis = System.currentTimeMillis()
-                        )
-                    )
-                    _isReceiving.value = false
-                    _receivingCallsign.value = ""
-                    _remoteBusySpeakerId.value = ""
-                    _remoteBusyCallsign.value = ""
-                    activeTxId = null
-                } else {
-                    val expectedTx = chunk.txId
-                    clearIdleJob = launch {
-                        delay(1500L)
-                        if (activeTxId == expectedTx) {
-                            _isReceiving.value = false
-                            _receivingCallsign.value = ""
-                            activeTxId = null
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    fun reconnectInternet() {
-        transport?.reconnect(viewModelScope)
-        _statusMessage.value = "Menghubungkan ulang ke jaringan internet…"
-    }
-
-    fun selectGroup(channelCode: String) {
-        if (_isTransmitting.value) return
-        viewModelScope.launch {
-            audioEngine.playChannelClick()
-            prefsStore.selectActiveGroup(channelCode)
-        }
-    }
-
-    fun createGroup(name: String, customCode: String, isPublic: Boolean) {
-        val cleanName = name.trim().take(32)
-        if (cleanName.length < 2) {
-            _errorMessage.value = "Nama grup minimal 2 karakter."
-            return
-        }
-        val normalized = normalizeChannelCode(customCode).ifBlank { generateChannelCode() }
-        if (!isValidChannelCode(normalized)) {
-            _errorMessage.value = "Kode grup harus 4-12 huruf/angka (A-Z, 0-9)."
-            return
-        }
-        val current = uiState.value
-        val newGroup = SavedGroup(
-            channelCode = normalized,
-            name = cleanName,
-            creatorId = current.clientId,
-            creatorCallsign = current.callsign,
-            publicGroup = isPublic,
-            createdAtMs = System.currentTimeMillis()
-        )
-        viewModelScope.launch {
-            prefsStore.upsertAndSelectGroup(newGroup)
-            transport?.publishGroupMetadata(newGroup)
-            audioEngine.playChannelClick()
-            _newlyCreatedGroup.value = newGroup
-        }
-    }
-
-    fun dismissCreatedGroupDialog() {
-        _newlyCreatedGroup.value = null
-    }
+    fun dismissCreatedGroupDialog() = runtime.dismissCreatedGroupDialog()
 
     fun joinGroupByCode(
         rawCode: String,
         forceIfMissing: Boolean = false,
         onJoined: () -> Unit = {}
-    ) {
-        val normalized = normalizeChannelCode(rawCode)
-        if (!isValidChannelCode(normalized)) {
-            _errorMessage.value = "Kode grup harus 4-12 huruf/angka (A-Z, 0-9)."
-            return
-        }
-        val existing = uiState.value.savedGroups.firstOrNull { it.channelCode == normalized }
-        if (existing != null) {
-            viewModelScope.launch {
-                prefsStore.selectActiveGroup(existing.channelCode)
-                audioEngine.playChannelClick()
-                _joinLookupFailedCode.value = null
-                _statusMessage.value = "Berpindah ke grup ${existing.name}."
-                onJoined()
-            }
-            return
-        }
+    ) = runtime.joinGroupByCode(rawCode, forceIfMissing, onJoined)
 
-        if (forceIfMissing || _connectionState.value != BrokerConnectionState.CONNECTED) {
-            val fallbackGroup = SavedGroup(
-                channelCode = normalized,
-                name = "Grup $normalized"
-            )
-            viewModelScope.launch {
-                prefsStore.upsertAndSelectGroup(fallbackGroup)
-                audioEngine.playChannelClick()
-                _joinLookupFailedCode.value = null
-                _statusMessage.value = "Tersambung ke frekuensi grup $normalized."
-                onJoined()
-            }
-            return
-        }
+    fun clearJoinLookupError() = runtime.clearJoinLookupError()
 
-        viewModelScope.launch {
-            _isJoiningGroup.value = true
-            _joinLookupFailedCode.value = null
-            val found = transport?.lookupGroupInfo(normalized)
-            _isJoiningGroup.value = false
+    fun joinPublicGroup(summary: PublicGroupSummary) = runtime.joinPublicGroup(summary)
 
-            if (found != null) {
-                prefsStore.upsertAndSelectGroup(found)
-                audioEngine.playChannelClick()
-                _statusMessage.value = "Berhasil bergabung ke grup \"${found.name}\"!"
-                onJoined()
-            } else {
-                _joinLookupFailedCode.value = normalized
-            }
-        }
-    }
+    fun renameActiveGroup(newName: String) = runtime.renameActiveGroup(newName)
 
-    fun clearJoinLookupError() {
-        _joinLookupFailedCode.value = null
-    }
+    fun leaveActiveGroup() = runtime.leaveActiveGroup()
 
-    fun joinPublicGroup(summary: PublicGroupSummary) {
-        val group = SavedGroup(
-            channelCode = summary.channelCode,
-            name = summary.name,
-            creatorCallsign = summary.creatorCallsign,
-            publicGroup = true
-        )
-        viewModelScope.launch {
-            prefsStore.upsertAndSelectGroup(group)
-            audioEngine.playChannelClick()
-            _statusMessage.value = "Bergabung ke grup publik \"${group.name}\"."
-        }
-    }
+    fun dissolveActiveGroup() = runtime.dissolveActiveGroup()
 
-    fun renameActiveGroup(newName: String) {
-        val active = uiState.value.activeGroup ?: return
-        val clean = newName.trim().take(32)
-        if (clean.length < 2) {
-            _errorMessage.value = "Nama grup minimal 2 karakter."
-            return
-        }
-        val updated = active.copy(name = clean)
-        viewModelScope.launch {
-            prefsStore.updateGroupMetadata(updated)
-            transport?.publishGroupMetadata(updated)
-            _statusMessage.value = "Nama grup diubah menjadi \"$clean\"."
-        }
-    }
+    fun updateCallsign(newCallsign: String) = runtime.updateCallsign(newCallsign)
 
-    fun leaveActiveGroup() {
-        val active = uiState.value.activeGroup ?: return
-        if (_isTransmitting.value) stopTalking()
-        viewModelScope.launch {
-            transport?.leaveGroup(active)
-            prefsStore.removeGroup(active.channelCode)
-            _statusMessage.value = "Keluar dari grup ${active.name}."
-        }
-    }
+    fun toggleRogerBeep() = runtime.toggleRogerBeep()
 
-    fun dissolveActiveGroup() {
-        val active = uiState.value.activeGroup ?: return
-        if (_isTransmitting.value) stopTalking()
-        viewModelScope.launch {
-            transport?.dissolveGroup(active)
-            prefsStore.removeGroup(active.channelCode)
-            _statusMessage.value = "Grup ${active.name} telah dibubarkan."
-        }
-    }
+    fun toggleSpeakerphone() = runtime.toggleSpeakerphone()
 
-    fun updateCallsign(newCallsign: String) {
-        val clean = newCallsign.trim().take(24)
-        if (clean.length < 2) {
-            _errorMessage.value = "Callsign minimal 2 karakter."
-            return
-        }
-        viewModelScope.launch {
-            prefsStore.setCallsign(clean)
-            transport?.updateCallsign(clean)
-            _statusMessage.value = "Callsign diubah menjadi $clean."
-        }
-    }
+    fun toggleBackgroundStandby() = runtime.toggleBackgroundStandby()
 
-    fun toggleRogerBeep() {
-        val next = !uiState.value.rogerBeepEnabled
-        viewModelScope.launch {
-            prefsStore.setRogerBeep(next)
-        }
-    }
+    fun startTalking() = runtime.startTalking()
 
-    fun toggleSpeakerphone() {
-        val next = !uiState.value.speakerphoneEnabled
-        audioEngine.setSpeakerphone(next)
-        viewModelScope.launch {
-            prefsStore.setSpeakerphone(next)
-        }
-        _statusMessage.value = if (next) "Audio dialihkan ke Speaker" else "Audio dialihkan ke Earpiece"
-    }
+    fun stopTalking() = runtime.stopTalking()
 
-    fun startTalking() {
-        val current = uiState.value
-        val group = current.activeGroup ?: run {
-            _errorMessage.value = "Buat atau gabung grup terlebih dahulu."
-            return
-        }
-        if (current.connectionState != BrokerConnectionState.CONNECTED) {
-            _errorMessage.value = "Sedang menghubungkan ke internet…"
-            transport?.reconnect(viewModelScope)
-            return
-        }
-        if (_isTransmitting.value) return
-
-        val txId = "tx_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
-        currentTxId = txId
-        _isTransmitting.value = true
-        txStartTimeMs = System.currentTimeMillis()
-        _txElapsedMillis.value = 0L
-
-        viewModelScope.launch {
-            audioEngine.playPttKeyDownChirp()
-            transport?.sendPttSignal(
-                channelCode = group.channelCode,
-                callsign = current.callsign,
-                txId = txId,
-                acquired = true
-            )
-        }
-
-        txTimerJob?.cancel()
-        txTimerJob = viewModelScope.launch {
-            while (isActive && _isTransmitting.value) {
-                val elapsed = System.currentTimeMillis() - txStartTimeMs
-                _txElapsedMillis.value = elapsed
-                if (elapsed >= MAX_BURST_MILLIS) {
-                    stopTalking()
-                    break
-                }
-                delay(80)
-            }
-        }
-
-        audioEngine.startRecording(
-            scope = viewModelScope,
-            onChunkEncoded = { adpcmBytes, seq ->
-                transport?.sendAudioFrame(
-                    channelCode = group.channelCode,
-                    callsign = current.callsign,
-                    txId = txId,
-                    seq = seq,
-                    finalChunk = false,
-                    adpcmBytes = adpcmBytes
-                )
-            },
-            onRecordingStopped = { lastSeq ->
-                transport?.sendAudioFrame(
-                    channelCode = group.channelCode,
-                    callsign = current.callsign,
-                    txId = txId,
-                    seq = lastSeq,
-                    finalChunk = true,
-                    adpcmBytes = ByteArray(0)
-                )
-                transport?.sendPttSignal(
-                    channelCode = group.channelCode,
-                    callsign = current.callsign,
-                    txId = txId,
-                    acquired = false
-                )
-            }
-        )
-    }
-
-    fun stopTalking() {
-        val txId = currentTxId
-        val wasTransmitting = _isTransmitting.value
-        currentTxId = null
-        _isTransmitting.value = false
-        txTimerJob?.cancel()
-        txTimerJob = null
-
-        if (wasTransmitting) {
-            audioEngine.stopRecording()
-            val durationMs = (System.currentTimeMillis() - txStartTimeMs).coerceAtLeast(300L)
-            val currentCallsign = uiState.value.callsign
-            if (txId != null) {
-                appendLog(
-                    TransmissionLogItem(
-                        txId = txId,
-                        senderCallsign = currentCallsign,
-                        selfTransmission = true,
-                        durationMillis = durationMs,
-                        timestampMillis = System.currentTimeMillis()
-                    )
-                )
-            }
-            if (uiState.value.rogerBeepEnabled) {
-                viewModelScope.launch {
-                    audioEngine.playRogerBeep()
-                }
-            }
-        }
-        _txElapsedMillis.value = 0L
-    }
-
-    private fun appendLog(entry: TransmissionLogItem) {
-        _transmissionLogs.update { existing ->
-            (listOf(entry) + existing.filterNot { it.txId == entry.txId }).take(20)
-        }
-    }
-
-    fun clearBannerMessages() {
-        _statusMessage.value = null
-        _errorMessage.value = null
-    }
+    fun clearBannerMessages() = runtime.clearBannerMessages()
 
     override fun onCleared() {
         super.onCleared()
-        txTimerJob?.cancel()
-        remoteBusyTimeoutJob?.cancel()
-        audioEngine.release()
-        transport?.stop()
+        runtime.onUiDetached()
     }
 
     companion object {
-        private const val MAX_BURST_MILLIS = 22_000L
-
         fun normalizeChannelCode(raw: String): String {
             return raw.uppercase().filter { it in 'A'..'Z' || it in '0'..'9' }.take(12)
         }
@@ -643,19 +118,3 @@ class WalkieViewModel(
         }
     }
 }
-
-private data class RadioFlags(
-    val isTransmitting: Boolean,
-    val isReceiving: Boolean,
-    val receivingCallsign: String,
-    val remoteBusyId: String,
-    val remoteBusyCallsign: String
-)
-
-private data class GroupDialogFlags(
-    val isJoining: Boolean,
-    val lookupFailedCode: String?,
-    val createdGroup: SavedGroup?,
-    val statusMessage: String?,
-    val errorMessage: String?
-)
