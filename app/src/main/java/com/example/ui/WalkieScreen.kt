@@ -36,6 +36,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -275,6 +277,15 @@ fun WalkieScreen(
                                     onToggleSpeaker = viewModel::toggleSpeakerphone,
                                     onToggleBackgroundStandby = onToggleStandbyWithPermission
                                 )
+                                QuickChannelStrip(
+                                    channels = data.savedGroups,
+                                    activeChannelCode = data.activeGroup?.channelCode,
+                                    onSelectChannel = viewModel::selectGroup,
+                                    onOpenCreateGroup = {
+                                        initialSheetTab = 2
+                                        showGroupSheet = true
+                                    }
+                                )
                                 ActiveGroupCard(
                                     group = data.activeGroup,
                                     publicGroups = data.publicGroups,
@@ -352,6 +363,16 @@ fun WalkieScreen(
                                 onToggleRogerBeep = viewModel::toggleRogerBeep,
                                 onToggleSpeaker = viewModel::toggleSpeakerphone,
                                 onToggleBackgroundStandby = onToggleStandbyWithPermission
+                            )
+
+                            QuickChannelStrip(
+                                channels = data.savedGroups,
+                                activeChannelCode = data.activeGroup?.channelCode,
+                                onSelectChannel = viewModel::selectGroup,
+                                onOpenCreateGroup = {
+                                    initialSheetTab = 2
+                                    showGroupSheet = true
+                                }
                             )
 
                             ActiveGroupCard(
@@ -700,6 +721,87 @@ private fun TopRadioHeader(
     }
 }
 
+@Composable
+private fun QuickChannelStrip(
+    channels: List<SavedGroup>,
+    activeChannelCode: String?,
+    onSelectChannel: (String) -> Unit,
+    onOpenCreateGroup: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "PILIH CHANNEL CEPAT (SAMAKAN ANTAR HP)",
+                style = MaterialTheme.typography.labelSmall,
+                color = SignalEmerald
+            )
+            Text(
+                text = "+ Grup Kustom",
+                style = MaterialTheme.typography.labelSmall,
+                color = SignalOrange,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onOpenCreateGroup)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .testTag("quick_add_group_link")
+            )
+        }
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(channels, key = { it.channelCode }) { item ->
+                val isSelected = item.channelCode == activeChannelCode
+                val accent = if (item.builtInChannel) SignalEmerald else SignalOrange
+                val shortLabel = if (item.builtInChannel) {
+                    item.channelCode
+                } else {
+                    item.name.take(12)
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isSelected) accent.copy(alpha = 0.2f) else PanelSurface,
+                    border = BorderStroke(
+                        width = if (isSelected) 1.5.dp else 1.dp,
+                        color = if (isSelected) accent else PanelBorder
+                    ),
+                    modifier = Modifier
+                        .clickable { onSelectChannel(item.channelCode) }
+                        .testTag("quick_channel_${item.channelCode}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (!item.builtInChannel) {
+                            Icon(
+                                imageVector = if (item.publicGroup) Icons.Rounded.Public else Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                        Text(
+                            text = shortLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isSelected) accent else MaterialTheme.colorScheme.onSurface,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActiveGroupCard(
@@ -825,7 +927,7 @@ private fun ActiveGroupCard(
                 }
             }
         } else {
-            val isAdmin = group.creatorId == selfClientId
+            val isAdmin = !group.builtInChannel && group.creatorId == selfClientId
             val roster = remember(members, selfClientId, selfCallsign, isAdmin) {
                 val remotes = members.filterNot { it.clientId == selfClientId }
                 listOf(
@@ -853,9 +955,9 @@ private fun ActiveGroupCard(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                imageVector = if (group.publicGroup) Icons.Rounded.Public else Icons.Rounded.Lock,
+                                imageVector = if (group.publicGroup || group.builtInChannel) Icons.Rounded.Public else Icons.Rounded.Lock,
                                 contentDescription = null,
-                                tint = if (group.publicGroup) SignalEmerald else SignalOrange,
+                                tint = if (group.publicGroup || group.builtInChannel) SignalEmerald else SignalOrange,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
@@ -870,9 +972,13 @@ private fun ActiveGroupCard(
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "KODE // ${group.channelCode}",
+                                text = if (group.builtInChannel) {
+                                    "CHANNEL // ${group.channelCode}"
+                                } else {
+                                    "KODE // ${group.channelCode}"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
-                                color = SignalOrange
+                                color = if (group.builtInChannel) SignalEmerald else SignalOrange
                             )
                             IconButton(
                                 onClick = { onCopyCode(group.channelCode) },
@@ -947,6 +1053,13 @@ private fun ActiveGroupCard(
                             isSpeaking = isSpeaking
                         )
                     }
+                }
+                if (group.builtInChannel && roster.size <= 1) {
+                    Text(
+                        text = "Pilih ${group.channelCode} di HP kedua untuk langsung berbicara bersama tanpa perlu membuat grup.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted
+                    )
                 }
             }
         }

@@ -1,5 +1,6 @@
 package com.example.ui
 
+import com.example.data.BuiltInChannels
 import com.example.data.SavedGroup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,6 +38,20 @@ class GroupCodeValidationTest {
             assertFalse(code.contains('I'))
             assertFalse(code.contains('0'))
             assertFalse(code.contains('1'))
+        }
+    }
+
+    @Test
+    fun builtInChannels_containsTenReadyToUseChannels() {
+        assertEquals(10, BuiltInChannels.ALL.size)
+        assertEquals("CH01", BuiltInChannels.DEFAULT_CODE)
+        assertTrue(BuiltInChannels.isBuiltIn("CH01"))
+        assertTrue(BuiltInChannels.isBuiltIn("ch10"))
+        assertFalse(BuiltInChannels.isBuiltIn("CUSTOM1"))
+        BuiltInChannels.ALL.forEach { ch ->
+            assertTrue(ch.builtInChannel)
+            assertTrue(ch.publicGroup)
+            assertTrue(WalkieViewModel.isValidChannelCode(ch.channelCode))
         }
     }
 

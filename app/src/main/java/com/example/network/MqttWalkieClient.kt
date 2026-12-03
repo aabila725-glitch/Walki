@@ -55,8 +55,8 @@ class MqttWalkieClient(
     companion object {
         private const val TAG = "MqttWalkieClient"
         private const val KEEP_ALIVE_SEC = 25
-        private const val PING_INTERVAL_MS = 16_000L
-        private const val CONNECT_TIMEOUT_MS = 6_000
+        private const val PING_INTERVAL_MS = 15_000L
+        private const val CONNECT_TIMEOUT_MS = 8_000
 
         val DEFAULT_BROKERS = listOf(
             BrokerEndpoint("broker.hivemq.com", 8883, useTls = true, label = "HiveMQ TLS"),
@@ -240,7 +240,13 @@ class MqttWalkieClient(
             subscribedTopics.add(topicFilter)
         }
         if (_connectionState.value == BrokerConnectionState.CONNECTED) {
-            runCatching { sendSubscribePacket(listOf(topicFilter)) }
+            try {
+                sendSubscribePacket(listOf(topicFilter))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Subscribe failed for $topicFilter: ${e.message}")
+            }
         }
     }
 
@@ -249,7 +255,13 @@ class MqttWalkieClient(
             subscribedTopics.remove(topicFilter)
         }
         if (_connectionState.value == BrokerConnectionState.CONNECTED) {
-            runCatching { sendUnsubscribePacket(listOf(topicFilter)) }
+            try {
+                sendUnsubscribePacket(listOf(topicFilter))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Unsubscribe failed for $topicFilter: ${e.message}")
+            }
         }
     }
 
@@ -275,37 +287,41 @@ class MqttWalkieClient(
 
     private suspend fun sendSubscribePacket(filters: List<String>) {
         if (filters.isEmpty()) return
-        val packetId = nextPacketId()
-        val body = ByteArrayOutputStream()
-        body.write((packetId shr 8) and 0xFF)
-        body.write(packetId and 0xFF)
-        for (filter in filters) {
-            writeUtf8(body, filter)
-            body.write(0x00) // QoS 0
-        }
-        val frame = wrapPacket(0x82.toByte(), body.toByteArray())
-        writeMutex.withLock {
-            outputStream?.apply {
-                write(frame)
-                flush()
+        withContext(Dispatchers.IO) {
+            val packetId = nextPacketId()
+            val body = ByteArrayOutputStream()
+            body.write((packetId shr 8) and 0xFF)
+            body.write(packetId and 0xFF)
+            for (filter in filters) {
+                writeUtf8(body, filter)
+                body.write(0x00) // QoS 0
+            }
+            val frame = wrapPacket(0x82.toByte(), body.toByteArray())
+            writeMutex.withLock {
+                outputStream?.apply {
+                    write(frame)
+                    flush()
+                }
             }
         }
     }
 
     private suspend fun sendUnsubscribePacket(filters: List<String>) {
         if (filters.isEmpty()) return
-        val packetId = nextPacketId()
-        val body = ByteArrayOutputStream()
-        body.write((packetId shr 8) and 0xFF)
-        body.write(packetId and 0xFF)
-        for (filter in filters) {
-            writeUtf8(body, filter)
-        }
-        val frame = wrapPacket(0xA2.toByte(), body.toByteArray())
-        writeMutex.withLock {
-            outputStream?.apply {
-                write(frame)
-                flush()
+        withContext(Dispatchers.IO) {
+            val packetId = nextPacketId()
+            val body = ByteArrayOutputStream()
+            body.write((packetId shr 8) and 0xFF)
+            body.write(packetId and 0xFF)
+            for (filter in filters) {
+                writeUtf8(body, filter)
+            }
+            val frame = wrapPacket(0xA2.toByte(), body.toByteArray())
+            writeMutex.withLock {
+                outputStream?.apply {
+                    write(frame)
+                    flush()
+                }
             }
         }
     }

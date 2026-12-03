@@ -15,12 +15,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.sin
@@ -30,7 +33,7 @@ class WalkieAudioEngine(
 ) {
     companion object {
         const val SAMPLE_RATE = 16000
-        private const val CHUNK_SAMPLES = 3200 // 200ms per chunk @ 16kHz -> ultra-fast PTT streaming
+        private const val CHUNK_SAMPLES = 1600 // 100ms per chunk @ 16kHz -> ultra-responsive PTT
         private const val TAG = "WalkieAudioEngine"
     }
 
@@ -43,6 +46,9 @@ class WalkieAudioEngine(
     val speakerLevel: StateFlow<Float> = _speakerLevel.asStateFlow()
 
     private var recordJob: Job? = null
+    @Volatile
+    private var isRecordingRequested = false
+    private val playbackMutex = Mutex()
     private var playbackTrack: AudioTrack? = null
     private var useSpeakerphone: Boolean = true
     private var speakerDecayJob: Job? = null
@@ -50,25 +56,31 @@ class WalkieAudioEngine(
     fun setSpeakerphone(enabled: Boolean) {
         useSpeakerphone = enabled
         applyAudioRouting(enabled)
-        releasePlaybackTrack()
+        releasePlaybackTrackSync()
     }
 
     private fun applyAudioRouting(speakerOn: Boolean) {
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val targetType = if (speakerOn) {
-                    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+            if (speakerOn) {
+                audioManager.mode = AudioManager.MODE_NORMAL
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    audioManager.clearCommunicationDevice()
                 } else {
-                    AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
-                }
-                val device = audioManager.availableCommunicationDevices
-                    .firstOrNull { it.type == targetType }
-                if (device != null) {
-                    audioManager.setCommunicationDevice(device)
+                    @Suppress("DEPRECATION")
+                    audioManager.isSpeakerphoneOn = true
                 }
             } else {
-                @Suppress("DEPRECATION")
-                audioManager.isSpeakerphoneOn = speakerOn
+                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val earpiece = audioManager.availableCommunicationDevices
+                        .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+                    if (earpiece != null) {
+                        audioManager.setCommunicationDevice(earpiece)
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    audioManager.isSpeakerphoneOn = false
+                }
             }
         } catch (e: Exception) {
             Log.w(TAG, "Audio routing update skipped: ${e.message}")
@@ -81,25 +93,23 @@ class WalkieAudioEngine(
         onChunkEncoded: suspend (adpcmBytes: ByteArray, seq: Long) -> Unit,
         onRecordingStopped: suspend (lastSeq: Long) -> Unit
     ) {
-        stopRecording()
+        // Cancel any lingering previous session cleanly before starting a new burst
+        isRecordingRequested = false
+        recordJob?.cancel()
+        isRecordingRequested = true
+
         recordJob = scope.launch(Dispatchers.IO) {
             val minBuf = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(CHUNK_SAMPLES * 2 * 2)
+            ).coerceAtLeast(CHUNK_SAMPLES * 2 * 4)
 
             var audioRecord: AudioRecord? = null
             var seq = 0L
             try {
-                audioRecord = AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                    SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    minBuf
-                )
-                if (audioRecord.state != AudioRecord.STATE_INITIALIZED) {
+                audioRecord = createAudioRecord(minBuf)
+                if (audioRecord == null || audioRecord.state != AudioRecord.STATE_INITIALIZED) {
                     Log.e(TAG, "AudioRecord failed to initialize")
                     return@launch
                 }
@@ -108,7 +118,7 @@ class WalkieAudioEngine(
                 val buffer = ShortArray(CHUNK_SAMPLES)
                 var filled = 0
 
-                while (isActive) {
+                while (isActive && isRecordingRequested) {
                     val readCount = audioRecord.read(
                         buffer,
                         filled,
@@ -129,7 +139,8 @@ class WalkieAudioEngine(
                     }
                 }
 
-                if (filled > 320) {
+                // Flush remaining tail audio even for short PTT bursts
+                if (filled > 160) {
                     val encoded = ImaAdpcmCodec.encode(buffer, filled)
                     onChunkEncoded(encoded, seq)
                     seq++
@@ -139,6 +150,7 @@ class WalkieAudioEngine(
             } catch (e: Exception) {
                 Log.e(TAG, "Recording failed", e)
             } finally {
+                isRecordingRequested = false
                 _micLevel.value = 0f
                 try {
                     if (audioRecord?.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
@@ -147,14 +159,41 @@ class WalkieAudioEngine(
                     audioRecord?.release()
                 } catch (_: Exception) {
                 }
-                onRecordingStopped(seq)
+                withContext(NonCancellable) {
+                    runCatching { onRecordingStopped(seq) }
+                }
             }
         }
     }
 
+    @SuppressLint("MissingPermission")
+    private fun createAudioRecord(bufferSizeBytes: Int): AudioRecord? {
+        val sources = listOf(
+            MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION
+        )
+        for (src in sources) {
+            try {
+                val rec = AudioRecord(
+                    src,
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufferSizeBytes
+                )
+                if (rec.state == AudioRecord.STATE_INITIALIZED) {
+                    return rec
+                }
+                rec.release()
+            } catch (_: Exception) {
+            }
+        }
+        return null
+    }
+
     fun stopRecording() {
-        recordJob?.cancel()
-        recordJob = null
+        // Signal the loop to flush tail samples and exit gracefully without cancelling onRecordingStopped
+        isRecordingRequested = false
         _micLevel.value = 0f
     }
 
@@ -174,12 +213,14 @@ class WalkieAudioEngine(
                 _speakerLevel.value = 0f
             }
 
-            val track = ensurePlaybackTrack()
-            if (track != null) {
-                if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
-                    track.play()
+            playbackMutex.withLock {
+                val track = ensurePlaybackTrack()
+                if (track != null) {
+                    if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                        track.play()
+                    }
+                    track.write(pcm, 0, pcm.size)
                 }
-                track.write(pcm, 0, pcm.size)
             }
         } catch (e: CancellationException) {
             throw e
@@ -231,12 +272,14 @@ class WalkieAudioEngine(
                 }
             }
 
-            val track = ensurePlaybackTrack()
-            if (track != null) {
-                if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
-                    track.play()
+            playbackMutex.withLock {
+                val track = ensurePlaybackTrack()
+                if (track != null) {
+                    if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                        track.play()
+                    }
+                    track.write(samples, 0, samples.size)
                 }
-                track.write(samples, 0, samples.size)
             }
         } catch (e: CancellationException) {
             throw e
@@ -260,7 +303,7 @@ class WalkieAudioEngine(
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(CHUNK_SAMPLES * 2 * 2)
+            ).coerceAtLeast(CHUNK_SAMPLES * 2 * 4)
 
             AudioTrack.Builder()
                 .setAudioAttributes(
@@ -286,7 +329,7 @@ class WalkieAudioEngine(
         }
     }
 
-    private fun releasePlaybackTrack() {
+    private fun releasePlaybackTrackSync() {
         try {
             playbackTrack?.stop()
             playbackTrack?.release()
@@ -296,8 +339,11 @@ class WalkieAudioEngine(
     }
 
     fun release() {
-        stopRecording()
+        isRecordingRequested = false
+        recordJob?.cancel()
+        recordJob = null
+        _micLevel.value = 0f
         speakerDecayJob?.cancel()
-        releasePlaybackTrack()
+        releasePlaybackTrackSync()
     }
 }

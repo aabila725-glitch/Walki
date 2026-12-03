@@ -125,7 +125,7 @@ class WalkieInternetTransport(
         }
 
         val code = group.channelCode
-        val isAdmin = group.creatorId == clientId
+        val isAdmin = !group.builtInChannel && group.creatorId == clientId
         val roomId = ChannelCrypto.topicRoomId(code)
         val prefix = "walkienet/v1/r/$roomId"
         currentRoomTopicPrefix = prefix
@@ -138,7 +138,7 @@ class WalkieInternetTransport(
         mqtt.subscribe("$prefix/#")
         publishPresence(code, prefix, callsign, online = true, admin = isAdmin)
 
-        // If we are the group creator, re-assert retained group info so late joiners always get it
+        // If we are the custom group creator, re-assert retained group info so late joiners always get it
         if (isAdmin) {
             publishGroupMetadata(group)
         }
@@ -155,7 +155,7 @@ class WalkieInternetTransport(
                         prefix = pfx,
                         callsign = currentCallsign,
                         online = true,
-                        admin = active.creatorId == clientId
+                        admin = !active.builtInChannel && active.creatorId == clientId
                     )
                 }
             }
@@ -163,6 +163,7 @@ class WalkieInternetTransport(
     }
 
     suspend fun publishGroupMetadata(group: SavedGroup): Boolean {
+        if (group.builtInChannel) return true
         val code = group.channelCode
         val roomId = ChannelCrypto.topicRoomId(code)
         val infoTopic = "walkienet/v1/r/$roomId/info"
@@ -260,7 +261,7 @@ class WalkieInternetTransport(
             prefix = prefix,
             callsign = callsign,
             online = true,
-            admin = active.creatorId == clientId
+            admin = !active.builtInChannel && active.creatorId == clientId
         )
     }
 

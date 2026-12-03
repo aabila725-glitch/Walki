@@ -3,6 +3,7 @@ package com.example.service
 import android.content.Context
 import android.util.Log
 import com.example.audio.WalkieAudioEngine
+import com.example.data.BuiltInChannels
 import com.example.data.ChannelMember
 import com.example.data.IncomingAudioChunk
 import com.example.data.LocalPrefsStore
@@ -396,6 +397,10 @@ class WalkieRadioRuntime private constructor(
             _errorMessage.value = "Kode grup harus 4-12 huruf/angka (A-Z, 0-9)."
             return
         }
+        if (BuiltInChannels.isBuiltIn(normalized)) {
+            _errorMessage.value = "Kode $normalized dipakai oleh channel bawaan. Pilih kode lain."
+            return
+        }
         val current = uiState.value
         val newGroup = SavedGroup(
             channelCode = normalized,
@@ -491,6 +496,7 @@ class WalkieRadioRuntime private constructor(
 
     fun renameActiveGroup(newName: String) {
         val active = uiState.value.activeGroup ?: return
+        if (active.builtInChannel) return
         val clean = newName.trim().take(32)
         if (clean.length < 2) {
             _errorMessage.value = "Nama grup minimal 2 karakter."
@@ -506,6 +512,7 @@ class WalkieRadioRuntime private constructor(
 
     fun leaveActiveGroup() {
         val active = uiState.value.activeGroup ?: return
+        if (active.builtInChannel) return
         if (_isTransmitting.value) stopTalking()
         runtimeScope.launch {
             transport?.leaveGroup(active)
@@ -516,6 +523,7 @@ class WalkieRadioRuntime private constructor(
 
     fun dissolveActiveGroup() {
         val active = uiState.value.activeGroup ?: return
+        if (active.builtInChannel) return
         if (_isTransmitting.value) stopTalking()
         runtimeScope.launch {
             transport?.dissolveGroup(active)

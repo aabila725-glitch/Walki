@@ -38,11 +38,18 @@ class LocalPrefsStore(private val context: Context) {
     }
 
     val prefsFlow: Flow<LocalWalkiePrefs> = context.walkieDataStore.data.map { prefs ->
+        val customGroups = decodeGroups(prefs[KEY_SAVED_GROUPS].orEmpty())
+            .filterNot { BuiltInChannels.isBuiltIn(it.channelCode) }
+        val mergedGroups = customGroups + BuiltInChannels.ALL
+        val activeCode = prefs[KEY_ACTIVE_CHANNEL]?.takeIf { code ->
+            code.isNotBlank() && mergedGroups.any { it.channelCode == code }
+        } ?: BuiltInChannels.DEFAULT_CODE
+
         LocalWalkiePrefs(
             clientId = prefs[KEY_CLIENT_ID].orEmpty(),
             callsign = prefs[KEY_CALLSIGN].orEmpty(),
-            savedGroups = decodeGroups(prefs[KEY_SAVED_GROUPS].orEmpty()),
-            activeChannelCode = prefs[KEY_ACTIVE_CHANNEL]?.takeIf { it.isNotBlank() },
+            savedGroups = mergedGroups,
+            activeChannelCode = activeCode,
             rogerBeepEnabled = prefs[KEY_ROGER_BEEP] ?: true,
             speakerphoneEnabled = prefs[KEY_SPEAKERPHONE] ?: true,
             backgroundStandbyEnabled = prefs[KEY_BACKGROUND_STANDBY] ?: true
@@ -51,16 +58,30 @@ class LocalPrefsStore(private val context: Context) {
 
     suspend fun ensureInitialized(): LocalWalkiePrefs {
         val current = prefsFlow.first()
-        if (current.clientId.isNotBlank() && current.callsign.isNotBlank()) {
+        val needsIdOrCallsign = current.clientId.isBlank() || current.callsign.isBlank()
+        val rawPrefs = context.walkieDataStore.data.first()
+        val needsDefaultActive = rawPrefs[KEY_ACTIVE_CHANNEL].isNullOrBlank()
+
+        if (!needsIdOrCallsign && !needsDefaultActive) {
             return current
         }
+
         val newId = current.clientId.ifBlank { "wn_${UUID.randomUUID().toString().take(10)}" }
         val newCallsign = current.callsign.ifBlank { "Radio-${Random.nextInt(100, 999)}" }
+        val active = current.activeChannelCode ?: BuiltInChannels.DEFAULT_CODE
+
         context.walkieDataStore.edit { prefs ->
             prefs[KEY_CLIENT_ID] = newId
             prefs[KEY_CALLSIGN] = newCallsign
+            if (prefs[KEY_ACTIVE_CHANNEL].isNullOrBlank()) {
+                prefs[KEY_ACTIVE_CHANNEL] = active
+            }
         }
-        return current.copy(clientId = newId, callsign = newCallsign)
+        return current.copy(
+            clientId = newId,
+            callsign = newCallsign,
+            activeChannelCode = active
+        )
     }
 
     suspend fun setCallsign(callsign: String) {
@@ -71,15 +92,18 @@ class LocalPrefsStore(private val context: Context) {
 
     suspend fun upsertAndSelectGroup(group: SavedGroup) {
         context.walkieDataStore.edit { prefs ->
-            val currentList = decodeGroups(prefs[KEY_SAVED_GROUPS].orEmpty())
-                .filterNot { it.channelCode == group.channelCode }
-            val updated = listOf(group) + currentList
-            prefs[KEY_SAVED_GROUPS] = encodeGroups(updated.take(30))
+            if (!BuiltInChannels.isBuiltIn(group.channelCode)) {
+                val customList = decodeGroups(prefs[KEY_SAVED_GROUPS].orEmpty())
+                    .filterNot { it.channelCode == group.channelCode || BuiltInChannels.isBuiltIn(it.channelCode) }
+                val updated = listOf(group.copy(builtInChannel = false)) + customList
+                prefs[KEY_SAVED_GROUPS] = encodeGroups(updated.take(30))
+            }
             prefs[KEY_ACTIVE_CHANNEL] = group.channelCode
         }
     }
 
     suspend fun updateGroupMetadata(group: SavedGroup) {
+        if (BuiltInChannels.isBuiltIn(group.channelCode)) return
         context.walkieDataStore.edit { prefs ->
             val currentList = decodeGroups(prefs[KEY_SAVED_GROUPS].orEmpty())
             val exists = currentList.any { it.channelCode == group.channelCode }
@@ -104,7 +128,7 @@ class LocalPrefsStore(private val context: Context) {
     suspend fun selectActiveGroup(channelCode: String?) {
         context.walkieDataStore.edit { prefs ->
             if (channelCode.isNullOrBlank()) {
-                prefs.remove(KEY_ACTIVE_CHANNEL)
+                prefs[KEY_ACTIVE_CHANNEL] = BuiltInChannels.DEFAULT_CODE
             } else {
                 prefs[KEY_ACTIVE_CHANNEL] = channelCode
             }
@@ -112,17 +136,13 @@ class LocalPrefsStore(private val context: Context) {
     }
 
     suspend fun removeGroup(channelCode: String) {
+        if (BuiltInChannels.isBuiltIn(channelCode)) return
         context.walkieDataStore.edit { prefs ->
             val updated = decodeGroups(prefs[KEY_SAVED_GROUPS].orEmpty())
-                .filterNot { it.channelCode == channelCode }
+                .filterNot { it.channelCode == channelCode || BuiltInChannels.isBuiltIn(it.channelCode) }
             prefs[KEY_SAVED_GROUPS] = encodeGroups(updated)
             if (prefs[KEY_ACTIVE_CHANNEL] == channelCode) {
-                val fallback = updated.firstOrNull()?.channelCode
-                if (fallback != null) {
-                    prefs[KEY_ACTIVE_CHANNEL] = fallback
-                } else {
-                    prefs.remove(KEY_ACTIVE_CHANNEL)
-                }
+                prefs[KEY_ACTIVE_CHANNEL] = updated.firstOrNull()?.channelCode ?: BuiltInChannels.DEFAULT_CODE
             }
         }
     }
@@ -171,6 +191,7 @@ class LocalPrefsStore(private val context: Context) {
                                 creatorId = obj.optString("creatorId"),
                                 creatorCallsign = obj.optString("creatorCallsign"),
                                 publicGroup = obj.optBoolean("publicGroup", false),
+                                builtInChannel = BuiltInChannels.isBuiltIn(code),
                                 createdAtMs = obj.optLong("createdAtMs", System.currentTimeMillis())
                             )
                         )

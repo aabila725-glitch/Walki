@@ -139,109 +139,135 @@ fun GroupManagerBottomSheet(
 
             when (selectedTab) {
                 0 -> {
+                    val customGroups = remember(savedGroups) { savedGroups.filterNot { it.builtInChannel } }
+                    val builtInList = remember(savedGroups) { savedGroups.filter { it.builtInChannel } }
                     val discoveredPublic = remember(publicGroups, savedGroups) {
                         val savedCodes = savedGroups.map { it.channelCode }.toSet()
                         publicGroups.filterNot { it.channelCode in savedCodes }
                     }
-                    if (savedGroups.isEmpty() && discoveredPublic.isEmpty()) {
-                        Surface(
-                            color = PanelElevated,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, PanelBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(20.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Group,
-                                    contentDescription = null,
-                                    tint = SignalOrange,
-                                    modifier = Modifier.size(34.dp)
-                                )
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(300.dp)
+                    ) {
+                        if (customGroups.isNotEmpty()) {
+                            item {
                                 Text(
-                                    text = "Belum ada grup tersimpan",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                Text(
-                                    text = "Buat grup baru lalu bagikan kodenya, atau gabung memakai kode dari teman.",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    text = "GRUP SAYA (${customGroups.size})",
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                        }
-                    } else {
-                        LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(280.dp)
-                        ) {
-                            if (savedGroups.isNotEmpty()) {
-                                item {
-                                    Text(
-                                        text = "GRUP SAYA (${savedGroups.size})",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                items(savedGroups, key = { "saved_${it.channelCode}" }) { group ->
-                                    val isActive = group.channelCode == activeGroupCode
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = if (isActive) SignalOrange.copy(alpha = 0.14f) else PanelElevated,
-                                        border = BorderStroke(
-                                            width = if (isActive) 1.5.dp else 1.dp,
-                                            color = if (isActive) SignalOrange else PanelBorder
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                onSelectGroup(group.channelCode)
-                                                onDismiss()
-                                            }
-                                            .testTag("group_row_${group.channelCode}")
+                            items(customGroups, key = { "saved_${it.channelCode}" }) { group ->
+                                val isActive = group.channelCode == activeGroupCode
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isActive) SignalOrange.copy(alpha = 0.14f) else PanelElevated,
+                                    border = BorderStroke(
+                                        width = if (isActive) 1.5.dp else 1.dp,
+                                        color = if (isActive) SignalOrange else PanelBorder
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onSelectGroup(group.channelCode)
+                                            onDismiss()
+                                        }
+                                        .testTag("group_row_${group.channelCode}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(14.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = if (group.publicGroup) Icons.Rounded.Public else Icons.Rounded.Lock,
-                                                        contentDescription = null,
-                                                        tint = if (group.publicGroup) SignalEmerald else SignalOrange,
-                                                        modifier = Modifier.size(15.dp)
-                                                    )
-                                                    Text(
-                                                        text = group.name,
-                                                        style = MaterialTheme.typography.titleMedium
-                                                    )
-                                                }
-                                                Text(
-                                                    text = "KODE: ${group.channelCode}",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = SignalOrange
-                                                )
-                                            }
-                                            if (isActive) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.CheckCircle,
-                                                    contentDescription = "Grup aktif",
-                                                    tint = SignalEmerald
+                                                    imageVector = if (group.publicGroup) Icons.Rounded.Public else Icons.Rounded.Lock,
+                                                    contentDescription = null,
+                                                    tint = if (group.publicGroup) SignalEmerald else SignalOrange,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Text(
+                                                    text = group.name,
+                                                    style = MaterialTheme.typography.titleMedium
                                                 )
                                             }
+                                            Text(
+                                                text = "KODE: ${group.channelCode}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = SignalOrange
+                                            )
+                                        }
+                                        if (isActive) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CheckCircle,
+                                                contentDescription = "Grup aktif",
+                                                tint = SignalEmerald
+                                            )
                                         }
                                     }
                                 }
                             }
+                        }
+
+                        if (builtInList.isNotEmpty()) {
+                            item {
+                                if (customGroups.isNotEmpty()) Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "CHANNEL LANGSUNG (${builtInList.size})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SignalEmerald
+                                )
+                            }
+                            items(builtInList, key = { "builtin_${it.channelCode}" }) { ch ->
+                                val isActive = ch.channelCode == activeGroupCode
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isActive) SignalEmerald.copy(alpha = 0.14f) else PanelElevated,
+                                    border = BorderStroke(
+                                        width = if (isActive) 1.5.dp else 1.dp,
+                                        color = if (isActive) SignalEmerald else PanelBorder
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onSelectGroup(ch.channelCode)
+                                            onDismiss()
+                                        }
+                                        .testTag("channel_row_${ch.channelCode}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = ch.name,
+                                                style = MaterialTheme.typography.titleMedium
+                                            )
+                                            Text(
+                                                text = "CHANNEL ${ch.channelCode} • Bebas pakai antar HP",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isActive) SignalEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (isActive) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CheckCircle,
+                                                contentDescription = "Channel aktif",
+                                                tint = SignalEmerald
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
                             if (discoveredPublic.isNotEmpty()) {
                                 item {
@@ -291,7 +317,6 @@ fun GroupManagerBottomSheet(
                                 }
                             }
                         }
-                    }
                 }
 
                 1 -> {
@@ -594,15 +619,25 @@ fun ManageGroupDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = PanelSurface,
-        title = { Text("Kelola Grup") },
+        title = { Text(if (group.builtInChannel) "Info Channel" else "Kelola Grup") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "Kode: ${group.channelCode} • ${if (group.publicGroup) "Publik" else "Privat"} • $memberCount anggota terdeteksi",
+                    text = if (group.builtInChannel) {
+                        "Channel: ${group.channelCode} • Publik Langsung • $memberCount anggota terdeteksi"
+                    } else {
+                        "Kode: ${group.channelCode} • ${if (group.publicGroup) "Publik" else "Privat"} • $memberCount anggota terdeteksi"
+                    },
                     style = MaterialTheme.typography.labelMedium,
-                    color = SignalOrange
+                    color = if (group.builtInChannel) SignalEmerald else SignalOrange
                 )
-                if (isAdmin) {
+                if (group.builtInChannel) {
+                    Text(
+                        text = "Channel bawaan ini siap langsung dipakai tanpa membuat grup. Pastikan HP lain juga memilih channel ${group.channelCode}.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else if (isAdmin) {
                     OutlinedTextField(
                         value = groupName,
                         onValueChange = { groupName = it.take(32) },
@@ -650,7 +685,7 @@ fun ManageGroupDialog(
             }
         },
         confirmButton = {
-            if (isAdmin) {
+            if (!group.builtInChannel && isAdmin) {
                 Button(
                     onClick = {
                         onRenameGroup(groupName)
