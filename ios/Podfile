@@ -1,5 +1,6 @@
 platform :ios, '15.0'
-use_frameworks!
+# Enable use_frameworks! if adding dynamic Swift framework pods below
+# use_frameworks!
 
 project 'WalkieNet.xcodeproj'
 

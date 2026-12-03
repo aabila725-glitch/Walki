@@ -18,11 +18,11 @@ on:
       runner:
         description: "Runner macOS (ganti jika satu pool macOS sedang penuh/gangguan)"
         required: false
-        default: "macos-15"
+        default: "macos-14"
         type: choice
         options:
-          - macos-15
           - macos-14
+          - macos-15
           - macos-latest
           - macos-15-intel
       export_method:
@@ -46,7 +46,7 @@ permissions:
 jobs:
   build-ios:
     name: Build WalkieNet iOS (iPhone & iPad)
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    runs-on: ${{ inputs.runner || 'macos-14' }}
     timeout-minutes: 25
 
     steps:
@@ -97,17 +97,20 @@ jobs:
             echo "Native Android + Native Swift/SwiftUI project detected (no Capacitor/package.json). Skipping npm build & cap sync."
           fi
 
-      - name: Install CocoaPods dependencies
+      - name: Install CocoaPods dependencies (if Podfile declares pods)
         shell: bash
         run: |
           set -euo pipefail
-          if ! command -v pod >/dev/null 2>&1; then
-            brew install cocoapods
-          fi
-          pod --version
           cd "$IOS_DIR"
-          if [ -f "Podfile" ]; then
+          if [ -f "Podfile" ] && grep -qE '^\s*pod\s+' Podfile; then
+            if ! command -v pod >/dev/null 2>&1; then
+              brew install cocoapods
+            fi
+            pod --version
             pod install --repo-update || pod install
+          else
+            echo "Podfile does not declare external pods (using native Apple frameworks). Skipping pod install."
+            rm -rf WalkieNet.xcworkspace Pods
           fi
 
       - name: Determine Xcode container flag (.xcworkspace or .xcodeproj)
@@ -139,6 +142,7 @@ jobs:
               -scheme WalkieNet \
               -sdk iphonesimulator \
               -destination "id=$SIM_ID" \
+              CODE_SIGNING_ALLOWED=NO \
               test
           else
             echo "No available iPhone simulator found; skipping simulator tests."
@@ -156,7 +160,11 @@ jobs:
             -scheme WalkieNet \
             -configuration Release \
             -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath build-unsigned \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \

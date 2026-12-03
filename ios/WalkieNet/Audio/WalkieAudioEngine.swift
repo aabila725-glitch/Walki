@@ -5,8 +5,8 @@ final class WalkieAudioEngine: @unchecked Sendable {
     static let sampleRate: Double = 16_000
     private static let chunkSamples = 1600 // 100ms per chunk @ 16kHz
 
-    var onMicLevel: ((Float) -> Void)?
-    var onSpeakerLevel: ((Float) -> Void)?
+    var onMicLevel: (@Sendable (Float) -> Void)?
+    var onSpeakerLevel: (@Sendable (Float) -> Void)?
 
     private let audioQueue = DispatchQueue(label: "com.walkienet.audio", qos: .userInteractive)
     private var engine: AVAudioEngine?
@@ -20,8 +20,8 @@ final class WalkieAudioEngine: @unchecked Sendable {
 
     private var pendingSamples: [Int16] = []
     private var seqCounter: Int64 = 0
-    private var onChunkEncodedCallback: ((Data, Int64) -> Void)?
-    private var onRecordingStoppedCallback: ((Int64) -> Void)?
+    private var onChunkEncodedCallback: (@Sendable (Data, Int64) -> Void)?
+    private var onRecordingStoppedCallback: (@Sendable (Int64) -> Void)?
 
     private var speakerDecayWorkItem: DispatchWorkItem?
     private var keepAliveTimer: DispatchSourceTimer?
@@ -86,8 +86,8 @@ final class WalkieAudioEngine: @unchecked Sendable {
     }
 
     func startRecording(
-        onChunkEncoded: @escaping (Data, Int64) -> Void,
-        onRecordingStopped: @escaping (Int64) -> Void
+        onChunkEncoded: @escaping @Sendable (Data, Int64) -> Void,
+        onRecordingStopped: @escaping @Sendable (Int64) -> Void
     ) {
         audioQueue.async { [weak self] in
             guard let self else { return }

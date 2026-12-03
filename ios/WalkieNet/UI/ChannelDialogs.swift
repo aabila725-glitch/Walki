@@ -23,20 +23,48 @@ struct GroupManagerSheet: View {
     let savedGroups: [SavedGroup]
     let publicGroups: [PublicGroupSummary]
     let activeGroupCode: String?
-    @State var selectedTab: Int
     let isJoiningGroup: Bool
     let joinLookupFailedCode: String?
     let onSelectGroup: (String) -> Void
     let onCreateGroup: (String, String, Bool) -> Void
-    let onJoinGroupByCode: (String, Bool, @escaping () -> Void) -> Void
+    let onJoinGroupByCode: (String, Bool, @escaping @MainActor @Sendable () -> Void) -> Void
     let onJoinPublicGroup: (PublicGroupSummary) -> Void
     let onClearLookupError: () -> Void
     let onDismiss: () -> Void
 
+    @State private var selectedTab: Int
     @State private var createName = ""
     @State private var createCode = LocalPrefsStore.generateChannelCode()
     @State private var createPublic = false
     @State private var joinCode = ""
+
+    init(
+        savedGroups: [SavedGroup],
+        publicGroups: [PublicGroupSummary],
+        activeGroupCode: String?,
+        initialTab: Int,
+        isJoiningGroup: Bool,
+        joinLookupFailedCode: String?,
+        onSelectGroup: @escaping (String) -> Void,
+        onCreateGroup: @escaping (String, String, Bool) -> Void,
+        onJoinGroupByCode: @escaping (String, Bool, @escaping @MainActor @Sendable () -> Void) -> Void,
+        onJoinPublicGroup: @escaping (PublicGroupSummary) -> Void,
+        onClearLookupError: @escaping () -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
+        self.savedGroups = savedGroups
+        self.publicGroups = publicGroups
+        self.activeGroupCode = activeGroupCode
+        self._selectedTab = State(initialValue: initialTab)
+        self.isJoiningGroup = isJoiningGroup
+        self.joinLookupFailedCode = joinLookupFailedCode
+        self.onSelectGroup = onSelectGroup
+        self.onCreateGroup = onCreateGroup
+        self.onJoinGroupByCode = onJoinGroupByCode
+        self.onJoinPublicGroup = onJoinPublicGroup
+        self.onClearLookupError = onClearLookupError
+        self.onDismiss = onDismiss
+    }
 
     private var customGroups: [SavedGroup] {
         savedGroups.filter { !$0.builtInChannel }
@@ -88,6 +116,7 @@ struct GroupManagerSheet: View {
                 }
             }
         }
+        .navigationViewStyle(.stack)
         .preferredColorScheme(.dark)
     }
 
@@ -219,7 +248,7 @@ struct GroupManagerSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             TextField("Kode Undangan Grup (mis. ALFA01)", text: $joinCode)
                 .textInputAutocapitalization(.characters)
-                .autocorrectionDisabled()
+                .disableAutocorrection(true)
                 .padding(12)
                 .background(WalkieTheme.panelElevated)
                 .cornerRadius(12)
@@ -303,7 +332,7 @@ struct GroupManagerSheet: View {
             HStack {
                 TextField("Kode Undangan Grup (4-12 huruf/angka)", text: $createCode)
                     .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
+                    .disableAutocorrection(true)
                     .foregroundColor(WalkieTheme.textPrimary)
                     .onChange(of: createCode) { val in
                         let normalized = LocalPrefsStore.normalizeChannelCode(val)
@@ -464,6 +493,7 @@ struct GroupCreatedSheet: View {
             }
             .navigationBarTitleDisplayMode(.inline)
         }
+        .navigationViewStyle(.stack)
         .preferredColorScheme(.dark)
     }
 }
@@ -577,6 +607,7 @@ struct ManageGroupSheet: View {
             }
             .onAppear { groupName = group.name }
         }
+        .navigationViewStyle(.stack)
         .preferredColorScheme(.dark)
     }
 }
@@ -636,6 +667,7 @@ struct EditCallsignSheet: View {
             }
             .onAppear { value = currentCallsign }
         }
+        .navigationViewStyle(.stack)
         .preferredColorScheme(.dark)
     }
 }

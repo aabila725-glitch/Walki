@@ -56,10 +56,14 @@ final class WalkieRadioRuntime: ObservableObject {
 
     private init() {
         audioEngine.onMicLevel = { [weak self] lvl in
-            self?.micLevel = lvl
+            Task { @MainActor [weak self] in
+                self?.micLevel = lvl
+            }
         }
         audioEngine.onSpeakerLevel = { [weak self] lvl in
-            self?.speakerLevel = lvl
+            Task { @MainActor [weak self] in
+                self?.speakerLevel = lvl
+            }
         }
     }
 
@@ -69,10 +73,12 @@ final class WalkieRadioRuntime: ObservableObject {
 
     func requestAudioPermission() {
         WalkieAudioEngine.requestMicrophonePermission { [weak self] granted in
-            guard let self else { return }
-            self.hasAudioPermission = granted
-            if !granted {
-                self.errorMessage = "Izin mikrofon diperlukan untuk berbicara."
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.hasAudioPermission = granted
+                if !granted {
+                    self.errorMessage = "Izin mikrofon diperlukan untuk berbicara."
+                }
             }
         }
     }
@@ -257,7 +263,7 @@ final class WalkieRadioRuntime: ObservableObject {
         newlyCreatedGroup = nil
     }
 
-    func joinGroupByCode(rawCode: String, forceIfMissing: Bool = false, onJoined: @escaping () -> Void = {}) {
+    func joinGroupByCode(rawCode: String, forceIfMissing: Bool = false, onJoined: @escaping @MainActor @Sendable () -> Void = {}) {
         let normalized = LocalPrefsStore.normalizeChannelCode(rawCode)
         guard LocalPrefsStore.isValidChannelCode(normalized) else {
             errorMessage = "Kode grup harus 4-12 huruf/angka (A-Z, 0-9)."

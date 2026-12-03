@@ -14,18 +14,18 @@ final class WalkieInternetTransport {
     private let clientId: String
     private let mqtt: MqttWalkieClient
 
-    var onConnectionStateChanged: ((BrokerConnectionState, String) -> Void)?
-    var onGroupMembersChanged: (([ChannelMember]) -> Void)?
-    var onPublicGroupsChanged: (([PublicGroupSummary]) -> Void)?
-    var onGroupMetadataUpdated: ((SavedGroup) -> Void)?
-    var onGroupDissolved: ((String) -> Void)?
-    var onPttEvent: ((PttFloorEvent) -> Void)?
-    var onIncomingAudio: ((IncomingAudioChunk) -> Void)?
+    var onConnectionStateChanged: (@MainActor (BrokerConnectionState, String) -> Void)?
+    var onGroupMembersChanged: (@MainActor ([ChannelMember]) -> Void)?
+    var onPublicGroupsChanged: (@MainActor ([PublicGroupSummary]) -> Void)?
+    var onGroupMetadataUpdated: (@MainActor (SavedGroup) -> Void)?
+    var onGroupDissolved: (@MainActor (String) -> Void)?
+    var onPttEvent: (@MainActor (PttFloorEvent) -> Void)?
+    var onIncomingAudio: (@MainActor (IncomingAudioChunk) -> Void)?
 
     private(set) var connectionState: BrokerConnectionState = .disconnected
     private var groupMembers: [ChannelMember] = []
     private var publicGroupMap: [String: PublicGroupSummary] = [:]
-    private var pendingLookups: [String: (SavedGroup?) -> Void] = [:]
+    private var pendingLookups: [String: (continuation: CheckedContinuation<SavedGroup?, Never>, infoTopic: String, alreadyTuned: Bool)] = [:]
 
     private var currentGroup: SavedGroup?
     private var currentRoomTopicPrefix: String?
@@ -170,28 +170,28 @@ final class WalkieInternetTransport {
         let infoTopic = "walkienet/v1/r/\(roomId)/info"
         let alreadyTuned = currentGroup?.channelCode == code
 
-        return await withCheckedContinuation { continuation in
-            var resumed = false
-            let finish: (SavedGroup?) -> Void = { [weak self] result in
-                guard !resumed else { return }
-                resumed = true
-                self?.pendingLookups.removeValue(forKey: code)
-                if !alreadyTuned {
-                    self?.mqtt.unsubscribe(infoTopic)
-                }
-                continuation.resume(returning: result)
-            }
+        // Cancel any superseded lookup for the same code cleanly
+        resolvePendingLookup(code: code, result: nil)
 
-            pendingLookups[code] = finish
+        return await withCheckedContinuation { continuation in
+            pendingLookups[code] = (continuation, infoTopic, alreadyTuned)
             if !alreadyTuned {
                 mqtt.subscribe(infoTopic)
             }
 
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(timeoutSec * 1_000_000_000))
-                finish(nil)
+                self?.resolvePendingLookup(code: code, result: nil)
             }
         }
+    }
+
+    private func resolvePendingLookup(code: String, result: SavedGroup?) {
+        guard let pending = pendingLookups.removeValue(forKey: code) else { return }
+        if !pending.alreadyTuned {
+            mqtt.unsubscribe(pending.infoTopic)
+        }
+        pending.continuation.resume(returning: result)
     }
 
     func leaveGroup(_ group: SavedGroup) {
@@ -321,12 +321,13 @@ final class WalkieInternetTransport {
         }
 
         if msg.topic.hasSuffix("/info"), !pendingLookups.isEmpty {
-            for (lookupCode, resolver) in pendingLookups {
+            let matchingCodes = Array(pendingLookups.keys)
+            for lookupCode in matchingCodes {
                 let expectedTopic = "walkienet/v1/r/\(ChannelCrypto.topicRoomId(lookupCode))/info"
                 if msg.topic == expectedTopic && !msg.payload.isEmpty {
                     let decrypted = ChannelCrypto.decrypt(channelCode: lookupCode, packet: msg.payload)
                     let parsed = decrypted.flatMap { parseGroupInfo($0) }
-                    resolver(parsed)
+                    resolvePendingLookup(code: lookupCode, result: parsed)
                 }
             }
         }

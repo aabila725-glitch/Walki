@@ -3,14 +3,14 @@ import UIKit
 
 private enum ActiveSheet: Identifiable {
     case groupManager(initialTab: Int)
-    case manageGroup
+    case manageGroup(SavedGroup)
     case editCallsign
     case shareInvite(SavedGroup)
 
     var id: String {
         switch self {
         case .groupManager(let tab): return "groupManager_\(tab)"
-        case .manageGroup: return "manageGroup"
+        case .manageGroup(let g): return "manageGroup_\(g.channelCode)"
         case .editCallsign: return "editCallsign"
         case .shareInvite(let g): return "share_\(g.channelCode)"
         }
@@ -135,7 +135,7 @@ struct WalkieScreen: View {
                     savedGroups: runtime.savedGroups,
                     publicGroups: runtime.publicGroups,
                     activeGroupCode: runtime.activeGroup?.channelCode,
-                    selectedTab: tab,
+                    initialTab: tab,
                     isJoiningGroup: runtime.isJoiningGroup,
                     joinLookupFailedCode: runtime.joinLookupFailedCode,
                     onSelectGroup: runtime.selectGroup,
@@ -145,19 +145,17 @@ struct WalkieScreen: View {
                     onClearLookupError: runtime.clearJoinLookupError,
                     onDismiss: { activeSheet = nil }
                 )
-            case .manageGroup:
-                if let active = runtime.activeGroup {
-                    let count = Set(runtime.groupMembers.map { $0.clientId } + [runtime.clientId]).count
-                    ManageGroupSheet(
-                        group: active,
-                        isAdmin: !active.builtInChannel && active.creatorId == runtime.clientId,
-                        memberCount: count,
-                        onRenameGroup: runtime.renameActiveGroup,
-                        onLeaveGroup: runtime.leaveActiveGroup,
-                        onDissolveGroup: runtime.dissolveActiveGroup,
-                        onDismiss: { activeSheet = nil }
-                    )
-                }
+            case .manageGroup(let active):
+                let count = Set(runtime.groupMembers.map { $0.clientId } + [runtime.clientId]).count
+                ManageGroupSheet(
+                    group: active,
+                    isAdmin: !active.builtInChannel && active.creatorId == runtime.clientId,
+                    memberCount: count,
+                    onRenameGroup: runtime.renameActiveGroup,
+                    onLeaveGroup: runtime.leaveActiveGroup,
+                    onDissolveGroup: runtime.dissolveActiveGroup,
+                    onDismiss: { activeSheet = nil }
+                )
             case .editCallsign:
                 EditCallsignSheet(
                     currentCallsign: runtime.callsign,
@@ -430,7 +428,7 @@ struct WalkieScreen: View {
                                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(WalkieTheme.panelBorder, lineWidth: 1))
                             }
                             Button {
-                                activeSheet = .manageGroup
+                                activeSheet = .manageGroup(group)
                             } label: {
                                 Image(systemName: "gearshape.fill")
                                     .frame(width: 36, height: 36)
