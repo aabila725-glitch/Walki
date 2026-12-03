@@ -513,7 +513,7 @@
 
 /* Begin XCConfigurationList section */
 		110000000000000000000001 /* Build configuration list for PBXProject "WalkieNet" */ = {
-			isa = XCBuildConfigurationList;
+			isa = XCConfigurationList;
 			buildConfigurations = (
 				550000000000000000000001 /* Debug */,
 				550000000000000000000002 /* Release */,
@@ -522,7 +522,7 @@
 			defaultConfigurationName = Release;
 		};
 		110000000000000000000010 /* Build configuration list for PBXNativeTarget "WalkieNet" */ = {
-			isa = XCBuildConfigurationList;
+			isa = XCConfigurationList;
 			buildConfigurations = (
 				550000000000000000000011 /* Debug */,
 				550000000000000000000012 /* Release */,
@@ -531,7 +531,7 @@
 			defaultConfigurationName = Release;
 		};
 		110000000000000000000020 /* Build configuration list for PBXNativeTarget "WalkieNetTests" */ = {
-			isa = XCBuildConfigurationList;
+			isa = XCConfigurationList;
 			buildConfigurations = (
 				550000000000000000000021 /* Debug */,
 				550000000000000000000022 /* Release */,
