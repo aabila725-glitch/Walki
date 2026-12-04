@@ -25,7 +25,7 @@ service cloud.firestore {
     // Owner Kubra Raja verification: MUST match BOTH verified email AND Firebase UID.
     // Update OWNER_UID below with Kubra Raja's exact Firebase Authentication UID after first Google Sign-In.
     function ownerEmail() {
-      return 'sansaryan83@gmail.com';
+      return 'duniayangpana1@gmail.com';
     }
 
     function ownerUid() {

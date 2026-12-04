@@ -12,7 +12,7 @@ package com.example.auth
  */
 object OwnerConfig {
     const val OWNER_DISPLAY_NAME = "Kubra Raja"
-    const val OWNER_EMAIL = "sansaryan83@gmail.com"
+    const val OWNER_EMAIL = "duniayangpana1@gmail.com"
     const val OWNER_UID = "ISI_FIREBASE_UID_KUBRA_RAJA"
 
     fun isConfigured(): Boolean =

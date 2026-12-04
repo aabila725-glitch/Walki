@@ -47,13 +47,18 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 
 @SuppressLint("DiscouragedApi")
 private fun resolveWebClientId(context: Context): String? {
-    val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-    if (resId == 0) return null
-    return try {
-        context.getString(resId).takeIf { it.isNotBlank() }
-    } catch (_: Exception) {
-        null
+    for (name in listOf("default_web_client_id", "custom_web_client_id")) {
+        val resId = context.resources.getIdentifier(name, "string", context.packageName)
+        if (resId != 0) {
+            val value = try {
+                context.getString(resId).trim()
+            } catch (_: Exception) {
+                ""
+            }
+            if (value.isNotEmpty()) return value
+        }
     }
+    return null
 }
 
 fun attemptAutoSignIn(
@@ -107,7 +112,7 @@ fun onGoogleSignInClicked(
 ) {
     val clientId = resolveWebClientId(context)
     if (clientId == null) {
-        onAuthError("Konfigurasi Google Sign-In belum ditemukan (default_web_client_id).")
+        onAuthError("Konfigurasi Google Sign-In belum ditemukan (default_web_client_id). Aktifkan Google Sign-In di Firebase Console lalu perbarui google-services.json.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()

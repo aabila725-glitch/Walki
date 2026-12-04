@@ -47,6 +47,7 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
           FIREBASE_APPLET_CONFIG_XML: ${{ secrets.FIREBASE_APPLET_CONFIG_XML }}
+          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
@@ -135,17 +136,58 @@ jobs:
 
             m = re.search(r"applicationId\\s*=\\s*\\"([^\\"]+)\\"", gradle_txt)
             current_app_id = m.group(1) if m else ""
+            resolved_app_id = current_app_id
             if current_app_id and current_app_id not in clients:
-                target_pkg = clients[0]
-                print(f"Menyesuaikan applicationId build CI dari {current_app_id} ke {target_pkg} agar cocok dengan app/google-services.json...")
+                resolved_app_id = clients[0]
+                print(f"Menyesuaikan applicationId build CI dari {current_app_id} ke {resolved_app_id} agar cocok dengan app/google-services.json...")
                 new_gradle = re.sub(
                     r"(applicationId\\s*=\\s*\\")([^\\"]+)(\\")",
-                    lambda match: match.group(1) + target_pkg + match.group(3),
+                    lambda match: match.group(1) + resolved_app_id + match.group(3),
                     gradle_txt,
                     count=1,
                 )
                 with open(gradle_path, "w", encoding="utf-8") as f:
                     f.write(new_gradle)
+
+            target_client = None
+            for c in gs.get("client", []):
+                pkg = c.get("client_info", {}).get("android_client_info", {}).get("package_name", "").strip()
+                if pkg == resolved_app_id:
+                    target_client = c
+                    break
+            if target_client is None and gs.get("client"):
+                target_client = gs["client"][0]
+
+            has_web_client = False
+            if target_client:
+                for oc in target_client.get("oauth_client", []):
+                    if oc.get("client_type") == 3 and oc.get("client_id"):
+                        has_web_client = True
+                        break
+                if not has_web_client:
+                    other = target_client.get("services", {}).get("appinvite_service", {}).get("other_platform_oauth_client", [])
+                    for oc in other:
+                        if oc.get("client_type") == 3 and oc.get("client_id"):
+                            has_web_client = True
+                            break
+
+            web_client_secret = os.environ.get("GOOGLE_WEB_CLIENT_ID", "").strip()
+            if web_client_secret:
+                from xml.sax.saxutils import escape
+                with open("app/src/main/res/values/google_signin_config.xml", "w", encoding="utf-8") as f:
+                    f.write("<?xml version=\\"1.0\\" encoding=\\"utf-8\\"?>\\n<resources>\\n")
+                    f.write(f"    <string name=\\"custom_web_client_id\\" translatable=\\"false\\">{escape(web_client_secret)}</string>\\n")
+                    f.write("</resources>\\n")
+                print("custom_web_client_id diterapkan dari secret GOOGLE_WEB_CLIENT_ID.")
+            elif not has_web_client:
+                print("ERROR: google-services.json tidak memiliki Web OAuth Client (client_type: 3 / default_web_client_id)!", file=sys.stderr)
+                print("Penyebab: Google Sign-In belum diaktifkan di Firebase Console sebelum file google-services.json diunduh.", file=sys.stderr)
+                print("Cara memperbaiki:", file=sys.stderr)
+                print("  1) Buka Firebase Console -> Authentication -> Sign-in method -> aktifkan Google.", file=sys.stderr)
+                print("  2) Buka Project Settings -> Android App -> tambahkan SHA-1 debug.keystore (AD:4B:E4:B6:B0:11:99:39:EE:10:45:78:0C:AA:FF:B1:A1:B1:8C:52).", file=sys.stderr)
+                print("  3) Unduh ulang google-services.json lalu perbarui app/google-services.json (atau secret GOOGLE_SERVICES_JSON).", file=sys.stderr)
+                print("  (Atau tambahkan secret GOOGLE_WEB_CLIENT_ID dari Web SDK configuration di Google Sign-In Firebase Console).", file=sys.stderr)
+                sys.exit(1)
 
             if project_id and project_id != "gen-lang-client-0870878435" and not os.environ.get("FIREBASE_APPLET_CONFIG_XML"):
                 fac_path = "app/src/main/res/values/firebase_applet_config.xml"
