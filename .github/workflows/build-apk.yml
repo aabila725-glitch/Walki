@@ -58,34 +58,28 @@ jobs:
               cp "$FOUND_GS" app/google-services.json
             elif [ -n "$GOOGLE_SERVICES_JSON" ] || [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
               echo "Memulihkan app/google-services.json dari GitHub Secret..."
-              python3 - <<'PYEOF'
-import base64, json, os, sys
-
-raw = os.environ.get("GOOGLE_SERVICES_JSON", "")
-b64 = os.environ.get("GOOGLE_SERVICES_JSON_BASE64", "")
-text = (raw or "").lstrip("\ufeff").strip()
-
-if not text and b64:
-    text = base64.b64decode("".join(b64.split())).decode("utf-8-sig").strip()
-elif text and not text.startswith("{"):
-    # Jika user menempel format base64 ke GOOGLE_SERVICES_JSON
-    text = base64.b64decode("".join(text.split())).decode("utf-8-sig").strip()
-
-try:
-    data = json.loads(text)
-except Exception as exc:
-    print(f"ERROR: Isi secret GOOGLE_SERVICES_JSON bukan JSON yang valid: {exc}", file=sys.stderr)
-    sys.exit(1)
-
-if "project_info" not in data or "client" not in data:
-    print("ERROR: Secret GOOGLE_SERVICES_JSON tidak lengkap (harus berisi project_info dan client).", file=sys.stderr)
-    sys.exit(1)
-
-with open("app/google-services.json", "w", encoding="utf-8") as f:
-    json.dump(data, f, indent=2)
-    f.write("\n")
-print("app/google-services.json berhasil dipulihkan dan tervalidasi.")
-PYEOF
+              python3 -c 'import textwrap; exec(textwrap.dedent("""
+                import base64, json, os, sys
+                raw = os.environ.get("GOOGLE_SERVICES_JSON", "")
+                b64 = os.environ.get("GOOGLE_SERVICES_JSON_BASE64", "")
+                text = (raw or "").lstrip("\\ufeff").strip()
+                if not text and b64:
+                    text = base64.b64decode("".join(b64.split())).decode("utf-8-sig").strip()
+                elif text and not text.startswith("{"):
+                    text = base64.b64decode("".join(text.split())).decode("utf-8-sig").strip()
+                try:
+                    data = json.loads(text)
+                except Exception as exc:
+                    print(f"ERROR: Isi secret GOOGLE_SERVICES_JSON bukan JSON yang valid: {exc}", file=sys.stderr)
+                    sys.exit(1)
+                if "project_info" not in data or "client" not in data:
+                    print("ERROR: Secret GOOGLE_SERVICES_JSON tidak lengkap (harus berisi project_info dan client).", file=sys.stderr)
+                    sys.exit(1)
+                with open("app/google-services.json", "w", encoding="utf-8") as f:
+                    json.dump(data, f, indent=2)
+                    f.write("\\n")
+                print("app/google-services.json berhasil dipulihkan dan tervalidasi.")
+              """))'
             else
               echo "ERROR: app/google-services.json tidak ditemukan di repositori GitHub."
               echo "Isi folder app/ saat ini di GitHub:"
