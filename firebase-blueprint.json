@@ -1,0 +1,62 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated Google user record tracked for Owner Dashboard.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name from Google profile or operator profile."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google Gmail address."
+        },
+        "photoUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional Google profile photo URL."
+        },
+        "callsign": {
+          "type": "string",
+          "description": "Optional WalkieNet radio callsign."
+        },
+        "firstLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp (FieldValue.serverTimestamp()) recorded on first login."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp (FieldValue.serverTimestamp()) updated on each login."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "offline"],
+          "description": "Current user session status."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "firstLoginAt",
+        "lastLoginAt",
+        "status"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Stores Google-authenticated user profiles and login timestamps. Regular users can only access their own document; only the verified Owner (email + Firebase UID) can list all users."
+    }
+  }
+}

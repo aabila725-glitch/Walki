@@ -29,12 +29,15 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -76,6 +79,7 @@ fun RegistrationScreen(
     initialCallsign: String = "",
     initialPhoneNumber: String = "",
     initialUnitOrCity: String = "",
+    onOpenSettings: (() -> Unit)? = null,
     onSubmitRegistration: (
         fullName: String,
         callsign: String,
@@ -123,7 +127,28 @@ fun RegistrationScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(4.dp))
+            if (onOpenSettings != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    FilledTonalIconButton(
+                        onClick = onOpenSettings,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = PanelElevated,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        modifier = Modifier.testTag("open_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = stringResource(R.string.settings_menu)
+                        )
+                    }
+                }
+            } else {
+                Spacer(Modifier.height(4.dp))
+            }
 
             // Tactical Operator Badge Header
             Box(

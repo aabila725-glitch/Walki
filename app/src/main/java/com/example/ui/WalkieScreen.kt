@@ -124,6 +124,7 @@ import com.example.data.ChannelMember
 import com.example.data.PublicGroupSummary
 import com.example.data.SavedGroup
 import com.example.data.TransmissionLogItem
+import com.example.data.UserRepository
 import com.example.network.BrokerConnectionState
 import com.example.ui.theme.ChassisDark
 import com.example.ui.theme.ChassisDeep
@@ -144,12 +145,20 @@ import kotlin.math.sin
 
 @Composable
 fun WalkieScreen(
-    viewModel: WalkieViewModel
+    viewModel: WalkieViewModel,
+    userUid: String = "",
+    userDisplayName: String = "",
+    userEmail: String = "",
+    userPhotoUrl: String? = null,
+    isEmailVerified: Boolean = false,
+    onOpenOwnerDashboard: () -> Unit = {},
+    onSignOut: () -> Unit = {}
 ) {
     val data by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val userRepository = remember(context) { UserRepository(context.applicationContext) }
 
     var hasAudioPermission by remember {
         mutableStateOf(
@@ -235,6 +244,7 @@ fun WalkieScreen(
     var initialSheetTab by remember { mutableIntStateOf(0) }
     var showCallsignDialog by remember { mutableStateOf(false) }
     var showManageGroupDialog by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(data.errorMessage, data.statusMessage) {
         val msg = data.errorMessage ?: data.statusMessage
@@ -264,11 +274,21 @@ fun WalkieScreen(
                 }
             } else if (!data.isRegistered) {
                 RegistrationScreen(
-                    initialFullName = data.fullName,
+                    initialFullName = data.fullName.ifBlank { userDisplayName },
                     initialCallsign = if (data.callsign == "Radio") "" else data.callsign,
                     initialPhoneNumber = data.phoneNumber,
                     initialUnitOrCity = data.unitOrCity,
-                    onSubmitRegistration = viewModel::completeRegistration
+                    onOpenSettings = if (userUid.isNotBlank()) {
+                        { showSettingsSheet = true }
+                    } else null,
+                    onSubmitRegistration = { fullName, callsign, phoneNumber, unitOrCity ->
+                        viewModel.completeRegistration(fullName, callsign, phoneNumber, unitOrCity)
+                        if (userUid.isNotBlank()) {
+                            scope.launch {
+                                userRepository.updateUserCallsign(callsign)
+                            }
+                        }
+                    }
                 )
             } else {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -299,7 +319,8 @@ fun WalkieScreen(
                                     onReconnect = viewModel::reconnectInternet,
                                     onToggleRogerBeep = viewModel::toggleRogerBeep,
                                     onToggleSpeaker = viewModel::toggleSpeakerphone,
-                                    onToggleBackgroundStandby = onToggleStandbyWithPermission
+                                    onToggleBackgroundStandby = onToggleStandbyWithPermission,
+                                    onOpenSettings = { showSettingsSheet = true }
                                 )
                                 QuickChannelStrip(
                                     channels = data.savedGroups,
@@ -386,7 +407,8 @@ fun WalkieScreen(
                                 onReconnect = viewModel::reconnectInternet,
                                 onToggleRogerBeep = viewModel::toggleRogerBeep,
                                 onToggleSpeaker = viewModel::toggleSpeakerphone,
-                                onToggleBackgroundStandby = onToggleStandbyWithPermission
+                                onToggleBackgroundStandby = onToggleStandbyWithPermission,
+                                onOpenSettings = { showSettingsSheet = true }
                             )
 
                             QuickChannelStrip(
@@ -539,7 +561,14 @@ fun WalkieScreen(
                             callsign = data.callsign,
                             phoneNumber = data.phoneNumber,
                             unitOrCity = data.unitOrCity,
-                            onSaveProfile = viewModel::completeRegistration,
+                            onSaveProfile = { fullName, callsign, phoneNumber, unitOrCity ->
+                                viewModel.completeRegistration(fullName, callsign, phoneNumber, unitOrCity)
+                                if (userUid.isNotBlank()) {
+                                    scope.launch {
+                                        userRepository.updateUserCallsign(callsign)
+                                    }
+                                }
+                            },
                             onResetRegistration = {
                                 showGroupSheet = false
                                 showManageGroupDialog = false
@@ -549,6 +578,29 @@ fun WalkieScreen(
                         )
                     }
                 }
+            }
+
+            if (showSettingsSheet) {
+                SettingsBottomSheet(
+                    userUid = userUid,
+                    userName = userDisplayName.ifBlank { data.fullName.ifBlank { data.callsign } },
+                    userEmail = userEmail,
+                    userPhotoUrl = userPhotoUrl,
+                    isEmailVerified = isEmailVerified,
+                    onCopyUid = { uid ->
+                        copyText(context, "Firebase UID", uid)
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Firebase UID disalin ke clipboard!")
+                        }
+                    },
+                    onOpenOperatorProfile = { showCallsignDialog = true },
+                    onOpenOwnerDashboard = onOpenOwnerDashboard,
+                    onSignOut = {
+                        viewModel.stopTalking()
+                        onSignOut()
+                    },
+                    onDismiss = { showSettingsSheet = false }
+                )
             }
         }
     }
@@ -567,7 +619,8 @@ private fun TopRadioHeader(
     onReconnect: () -> Unit,
     onToggleRogerBeep: () -> Unit,
     onToggleSpeaker: () -> Unit,
-    onToggleBackgroundStandby: () -> Unit
+    onToggleBackgroundStandby: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val connColor = when (connectionState) {
         BrokerConnectionState.CONNECTED -> SignalEmerald
@@ -681,6 +734,20 @@ private fun TopRadioHeader(
                         Icon(
                             imageVector = if (rogerBeepEnabled) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
                             contentDescription = stringResource(R.string.roger_beep)
+                        )
+                    }
+
+                    FilledTonalIconButton(
+                        onClick = onOpenSettings,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = PanelElevated,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        modifier = Modifier.testTag("open_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = stringResource(R.string.settings_menu)
                         )
                     }
                 }
@@ -1512,8 +1579,12 @@ private fun TransmissionHistoryCard(logs: List<TransmissionLogItem>) {
 }
 
 private fun copyGroupCode(context: Context, code: String) {
+    copyText(context, "Kode Grup WalkieNet", code)
+}
+
+private fun copyText(context: Context, label: String, text: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    clipboard.setPrimaryClip(ClipData.newPlainText("Kode Grup WalkieNet", code))
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
 }
 
 private fun shareGroupInvite(context: Context, group: SavedGroup) {

@@ -25,4 +25,10 @@
     <string name="reg_submit_button">Daftar &amp; Masuk Radio</string>
     <string name="reg_agree_terms">Saya menyatakan data diri ini benar dan siap menjaga etika komunikasi di WalkieNet.</string>
     <string name="profile_dialog_title">Profil Operator</string>
+    <string name="auth_badge_required">LOGIN GOOGLE WAJIB</string>
+    <string name="auth_title">Masuk ke WalkieNet</string>
+    <string name="auth_subtitle">Masuk dengan akun Google Anda untuk mengakses jaringan radio walkie-talkie.</string>
+    <string name="auth_google_button">Masuk dengan Google</string>
+    <string name="settings_menu">Settings</string>
+    <string name="owner_dashboard_title">Owner Dashboard</string>
 </resources>
