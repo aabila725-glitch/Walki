@@ -51,29 +51,65 @@ jobs:
           set -euo pipefail
           cd "$PROJECT_DIR"
 
-          if [ ! -f "app/google-services.json" ]; then
-            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-              echo "Restoring app/google-services.json from GOOGLE_SERVICES_JSON secret..."
-              printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-            elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-              echo "Restoring app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret..."
-              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 -d > app/google-services.json
+          if [ ! -s "app/google-services.json" ]; then
+            FOUND_GS="$(find "${{ github.workspace }}" -maxdepth 4 -type f \( -name 'google-services.json' -o -name 'google-services.json.json' -o -name 'google-services.json.txt' \) | head -n 1 || true)"
+            if [ -n "$FOUND_GS" ]; then
+              echo "Menemukan $FOUND_GS, menyalin ke app/google-services.json..."
+              cp "$FOUND_GS" app/google-services.json
+            elif [ -n "$GOOGLE_SERVICES_JSON" ] || [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+              echo "Memulihkan app/google-services.json dari GitHub Secret..."
+              python3 - <<'PYEOF'
+import base64, json, os, sys
+
+raw = os.environ.get("GOOGLE_SERVICES_JSON", "")
+b64 = os.environ.get("GOOGLE_SERVICES_JSON_BASE64", "")
+text = (raw or "").lstrip("\ufeff").strip()
+
+if not text and b64:
+    text = base64.b64decode("".join(b64.split())).decode("utf-8-sig").strip()
+elif text and not text.startswith("{"):
+    # Jika user menempel format base64 ke GOOGLE_SERVICES_JSON
+    text = base64.b64decode("".join(text.split())).decode("utf-8-sig").strip()
+
+try:
+    data = json.loads(text)
+except Exception as exc:
+    print(f"ERROR: Isi secret GOOGLE_SERVICES_JSON bukan JSON yang valid: {exc}", file=sys.stderr)
+    sys.exit(1)
+
+if "project_info" not in data or "client" not in data:
+    print("ERROR: Secret GOOGLE_SERVICES_JSON tidak lengkap (harus berisi project_info dan client).", file=sys.stderr)
+    sys.exit(1)
+
+with open("app/google-services.json", "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2)
+    f.write("\n")
+print("app/google-services.json berhasil dipulihkan dan tervalidasi.")
+PYEOF
             else
               echo "ERROR: app/google-services.json tidak ditemukan di repositori GitHub."
+              echo "Isi folder app/ saat ini di GitHub:"
+              ls -la app || true
               echo ""
-              echo "Penyebab: File app/google-services.json belum ikut ter-push ke GitHub (sering terfilter otomatis karena berisi Firebase API key)."
-              echo "Cara memperbaiki (pilih salah satu):"
-              echo "  1) Buka GitHub Repo -> Settings -> Secrets and variables -> Actions -> New repository secret"
-              echo "     Nama secret: GOOGLE_SERVICES_JSON"
-              echo "     Isi secret : tempel seluruh isi file app/google-services.json dari AI Studio / Firebase Console."
-              echo "  2) Atau commit langsung file app/google-services.json ke folder app/ di repositori GitHub Anda."
+              echo "Catatan: Fitur Push-to-GitHub dari AI Studio sering tidak menyertakan file google-services.json."
+              echo "Cara permanen agar build GitHub Actions selalu berhasil:"
+              echo "  1) Buka file app/google-services.json di AI Studio lalu salin seluruh isinya."
+              echo "  2) Di GitHub Repo -> Settings -> Secrets and variables -> Actions -> New repository secret"
+              echo "     - Name  : GOOGLE_SERVICES_JSON"
+              echo "     - Secret: tempel seluruh isi file google-services.json"
+              echo "  3) Jalankan ulang workflow ini (Re-run all jobs)."
               exit 1
             fi
           fi
 
           if [ ! -f "app/src/main/res/values/firebase_applet_config.xml" ]; then
-            if [ -n "$FIREBASE_APPLET_CONFIG_XML" ]; then
-              echo "Restoring firebase_applet_config.xml from FIREBASE_APPLET_CONFIG_XML secret..."
+            FOUND_FAC="$(find "${{ github.workspace }}" -maxdepth 6 -type f -name 'firebase_applet_config.xml' | head -n 1 || true)"
+            if [ -n "$FOUND_FAC" ]; then
+              echo "Menemukan $FOUND_FAC, menyalin ke app/src/main/res/values/firebase_applet_config.xml..."
+              mkdir -p app/src/main/res/values
+              cp "$FOUND_FAC" app/src/main/res/values/firebase_applet_config.xml
+            elif [ -n "$FIREBASE_APPLET_CONFIG_XML" ]; then
+              echo "Memulihkan firebase_applet_config.xml dari secret FIREBASE_APPLET_CONFIG_XML..."
               mkdir -p app/src/main/res/values
               printf '%s\n' "$FIREBASE_APPLET_CONFIG_XML" > app/src/main/res/values/firebase_applet_config.xml
             else
@@ -109,7 +145,7 @@ jobs:
           if [ "$HAS_REQUIRED_SDK" = "false" ]; then
             if [ ! -e "$SDK_ROOT" ]; then
               mkdir -p "$SDK_ROOT" 2>/dev/null || SDK_ROOT="$HOME/android-sdk"
-            elif [ ! -w "$SDK_ROOT" ]; then
+            elif [ ! -w "$SDK_ROOT" ] || { [ -d "$SDK_ROOT/platforms" ] && [ ! -w "$SDK_ROOT/platforms" ]; }; then
               echo "Pre-installed Android SDK at $SDK_ROOT is not writable; using $HOME/android-sdk"
               SDK_ROOT="$HOME/android-sdk"
             fi
