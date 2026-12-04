@@ -37,7 +37,16 @@ final class WalkieAudioEngine: @unchecked Sendable {
 
     deinit {
         NotificationCenter.default.removeObserver(self)
-        release()
+        keepAliveTimer?.cancel()
+        keepAliveTimer = nil
+        speakerDecayWorkItem?.cancel()
+        speakerDecayWorkItem = nil
+        if micTapInstalled {
+            engine?.inputNode.removeTap(onBus: 0)
+            micTapInstalled = false
+        }
+        playerNode?.stop()
+        engine?.stop()
     }
 
     static func hasMicrophonePermission() -> Bool {

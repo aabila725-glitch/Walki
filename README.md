@@ -61,7 +61,7 @@ keytool -genkeypair -v -keystore my-upload-key.jks -alias upload \
 Proyek iOS native berada di folder `ios/` (`WalkieNet.xcodeproj`, Swift + SwiftUI, `Info.plist`, `PrivacyInfo.xcprivacy`, `ExportOptions.plist.example`) dengan Bundle Identifier `com.aistudio.walkietalkie.voprkx` dan kompatibel penuh komunikasi suara dengan versi Android.
 
 ### A. Build Otomatis di GitHub Actions (Tanpa Mac)
-Workflow `.github/workflows/build-ios.yml` memakai runner **`auto`** (otomatis mencoba `macos-15-intel` → `macos-26-intel` → `macos-15` → `macos-26` bila antrean penuh) dan menghasilkan:
+Workflow `.github/workflows/build-ios.yml` memakai runner **`auto`** (otomatis mencoba `macos-15-intel` → `macos-15` → `macos-26` → `macos-latest` bila antrean penuh) dan menghasilkan:
 - **Unsigned IPA (`WalkieNet-unsigned-ipa`)**: otomatis dibuat di setiap push / PR / `Run workflow` untuk verifikasi build Xcode (bisa di-sideload ke iPhone via Sideloadly / AltStore / SideStore).
 - **Signed IPA (`WalkieNet-signed-ipa`)**: dibuat jika GitHub Secrets Apple Developer sudah diisi di **Settings → Secrets and variables → Actions**:
   - `IOS_CERTIFICATE_BASE64`: file sertifikat `.p12` dalam base64 satu baris

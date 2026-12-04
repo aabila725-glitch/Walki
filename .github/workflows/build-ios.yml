@@ -18,14 +18,13 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: "Runner macOS ('auto' mencoba Intel lalu ARM64 bila runner penuh)"
+        description: "Runner macOS ('auto' mencoba beberapa pool macOS bila antrean penuh)"
         required: false
         default: "auto"
         type: choice
         options:
           - auto
           - macos-15-intel
-          - macos-26-intel
           - macos-15
           - macos-26
           - macos-latest
@@ -62,21 +61,10 @@ jobs:
       publish_release: ${{ inputs.publish_release == true }}
     secrets: inherit
 
-  build_fallback_macos26_intel:
-    name: Fallback iOS (macos-26-intel)
-    needs: build_primary
-    if: always() && (!inputs.runner || inputs.runner == 'auto') && needs.build_primary.result != 'success' && needs.build_primary.outputs.acquired != 'true'
-    uses: ./.github/workflows/_ios-build-core.yml
-    with:
-      runner: macos-26-intel
-      export_method: ${{ inputs.export_method || 'ad-hoc' }}
-      publish_release: ${{ inputs.publish_release == true }}
-    secrets: inherit
-
   build_fallback_macos15:
     name: Fallback iOS (macos-15)
-    needs: [build_primary, build_fallback_macos26_intel]
-    if: always() && (!inputs.runner || inputs.runner == 'auto') && needs.build_primary.result != 'success' && needs.build_primary.outputs.acquired != 'true' && needs.build_fallback_macos26_intel.result != 'success' && needs.build_fallback_macos26_intel.outputs.acquired != 'true'
+    needs: build_primary
+    if: always() && (!inputs.runner || inputs.runner == 'auto') && needs.build_primary.result != 'success' && needs.build_primary.outputs.acquired != 'true'
     uses: ./.github/workflows/_ios-build-core.yml
     with:
       runner: macos-15
@@ -86,8 +74,8 @@ jobs:
 
   build_fallback_macos26:
     name: Fallback iOS (macos-26)
-    needs: [build_primary, build_fallback_macos26_intel, build_fallback_macos15]
-    if: always() && (!inputs.runner || inputs.runner == 'auto') && needs.build_primary.result != 'success' && needs.build_primary.outputs.acquired != 'true' && needs.build_fallback_macos26_intel.result != 'success' && needs.build_fallback_macos26_intel.outputs.acquired != 'true' && needs.build_fallback_macos15.result != 'success' && needs.build_fallback_macos15.outputs.acquired != 'true'
+    needs: [build_primary, build_fallback_macos15]
+    if: always() && (!inputs.runner || inputs.runner == 'auto') && needs.build_primary.result != 'success' && needs.build_primary.outputs.acquired != 'true' && needs.build_fallback_macos15.result != 'success' && needs.build_fallback_macos15.outputs.acquired != 'true'
     uses: ./.github/workflows/_ios-build-core.yml
     with:
       runner: macos-26
@@ -95,10 +83,21 @@ jobs:
       publish_release: ${{ inputs.publish_release == true }}
     secrets: inherit
 
+  build_fallback_macos_latest:
+    name: Fallback iOS (macos-latest)
+    needs: [build_primary, build_fallback_macos15, build_fallback_macos26]
+    if: always() && (!inputs.runner || inputs.runner == 'auto') && needs.build_primary.result != 'success' && needs.build_primary.outputs.acquired != 'true' && needs.build_fallback_macos15.result != 'success' && needs.build_fallback_macos15.outputs.acquired != 'true' && needs.build_fallback_macos26.result != 'success' && needs.build_fallback_macos26.outputs.acquired != 'true'
+    uses: ./.github/workflows/_ios-build-core.yml
+    with:
+      runner: macos-latest
+      export_method: ${{ inputs.export_method || 'ad-hoc' }}
+      publish_release: ${{ inputs.publish_release == true }}
+    secrets: inherit
+
   release-ios:
     name: Publish iOS IPA Release
-    needs: [build_primary, build_fallback_macos26_intel, build_fallback_macos15, build_fallback_macos26]
-    if: always() && (startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true) && (needs.build_primary.result == 'success' || needs.build_fallback_macos26_intel.result == 'success' || needs.build_fallback_macos15.result == 'success' || needs.build_fallback_macos26.result == 'success')
+    needs: [build_primary, build_fallback_macos15, build_fallback_macos26, build_fallback_macos_latest]
+    if: always() && (startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true) && (needs.build_primary.result == 'success' || needs.build_fallback_macos15.result == 'success' || needs.build_fallback_macos26.result == 'success' || needs.build_fallback_macos_latest.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write
