@@ -376,7 +376,8 @@ class MqttWalkieClient(
         writeUtf8(body, "MQTT")
         body.write(0x04)
 
-        val hasWill = !willTopic.isNullOrBlank() && willPayload != null
+        val resolvedWillTopic = willTopic?.takeIf { it.isNotBlank() }
+        val hasWill = resolvedWillTopic != null && willPayload != null
         val willFlag = if (hasWill) 0x04 else 0x00
         val willRetainFlag = if (hasWill && willRetain) 0x20 else 0x00
         val flags = 0x02 or willFlag or willRetainFlag // Clean Session + Will
@@ -388,12 +389,11 @@ class MqttWalkieClient(
 
         // Payload: ClientId (+ Will Topic & Message)
         writeUtf8(body, clientId)
-        if (hasWill) {
-            writeUtf8(body, willTopic!!)
-            val wp = willPayload!!
-            body.write((wp.size shr 8) and 0xFF)
-            body.write(wp.size and 0xFF)
-            body.write(wp)
+        if (resolvedWillTopic != null && willPayload != null) {
+            writeUtf8(body, resolvedWillTopic)
+            body.write((willPayload.size shr 8) and 0xFF)
+            body.write(willPayload.size and 0xFF)
+            body.write(willPayload)
         }
 
         return wrapPacket(0x10.toByte(), body.toByteArray())

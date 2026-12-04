@@ -6,6 +6,20 @@ cd "$ROOT_DIR"
 
 BUILD_TYPE="${1:-debug}"
 
+decode_base64_file() {
+  local src="$1"
+  local dst="$2"
+  local cleaned
+  cleaned="$(tr -d '[:space:]' < "$src")"
+  if printf '%s' "$cleaned" | base64 --decode > "$dst" 2>/dev/null; then
+    return 0
+  elif printf '%s' "$cleaned" | base64 -d > "$dst" 2>/dev/null; then
+    return 0
+  else
+    printf '%s' "$cleaned" | base64 -D > "$dst"
+  fi
+}
+
 # 1. Pastikan Java 17+ tersedia
 if ! command -v java >/dev/null 2>&1; then
   echo "ERROR: Java (JDK 17 atau JDK 21) belum terpasang. Install JDK terlebih dahulu."
@@ -32,6 +46,10 @@ if [ -z "${ANDROID_HOME:-}" ] && [ -z "${ANDROID_SDK_ROOT:-}" ]; then
     export ANDROID_HOME="$HOME/android-sdk"
     export ANDROID_SDK_ROOT="$HOME/android-sdk"
   fi
+elif [ -z "${ANDROID_HOME:-}" ] && [ -n "${ANDROID_SDK_ROOT:-}" ]; then
+  export ANDROID_HOME="$ANDROID_SDK_ROOT"
+elif [ -n "${ANDROID_HOME:-}" ] && [ -z "${ANDROID_SDK_ROOT:-}" ]; then
+  export ANDROID_SDK_ROOT="$ANDROID_HOME"
 fi
 
 # 3. Verifikasi konfigurasi Firebase
@@ -42,7 +60,7 @@ fi
 # 4. Siapkan debug.keystore jika belum ada (SHA-1 cocok dengan google-services.json)
 if [ ! -f "$ROOT_DIR/debug.keystore" ]; then
   if [ -f "$ROOT_DIR/debug.keystore.base64" ]; then
-    base64 -d "$ROOT_DIR/debug.keystore.base64" > "$ROOT_DIR/debug.keystore"
+    decode_base64_file "$ROOT_DIR/debug.keystore.base64" "$ROOT_DIR/debug.keystore"
   else
     keytool -genkeypair -v -keystore "$ROOT_DIR/debug.keystore" \
       -storepass android -alias androiddebugkey -keypass android \
@@ -51,7 +69,10 @@ if [ ! -f "$ROOT_DIR/debug.keystore" ]; then
   fi
 fi
 
-if [ -f "$ROOT_DIR/gradlew" ] && [ -f "$ROOT_DIR/gradle/wrapper/gradle-wrapper.jar" ]; then
+# 5. Pilih Gradle 9.x dari sistem terlebih dahulu agar bekerja baik offline/CI maupun lokal
+if command -v gradle >/dev/null 2>&1 && gradle --version 2>/dev/null | grep -qE "Gradle 9\."; then
+  GRADLE_CMD="gradle"
+elif [ -f "$ROOT_DIR/gradlew" ] && [ -f "$ROOT_DIR/gradle/wrapper/gradle-wrapper.jar" ]; then
   chmod +x "$ROOT_DIR/gradlew"
   GRADLE_CMD="$ROOT_DIR/gradlew"
 elif command -v gradle >/dev/null 2>&1; then

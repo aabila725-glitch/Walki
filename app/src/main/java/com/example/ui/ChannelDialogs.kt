@@ -18,13 +18,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
@@ -400,7 +400,7 @@ fun GroupManagerBottomSheet(
                                 Spacer(Modifier.width(10.dp))
                                 Text("Mencari Grup…")
                             } else {
-                                Icon(Icons.Rounded.Login, contentDescription = null)
+                                Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
                                 Text("Gabung ke Grup")
                             }

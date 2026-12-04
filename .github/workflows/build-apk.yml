@@ -73,40 +73,58 @@ jobs:
             SDK_ROOT="$HOME/android-sdk"
           fi
 
-          mkdir -p "$SDK_ROOT"
-          SDKMANAGER=""
-          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
-            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          elif [ -d "$SDK_ROOT/cmdline-tools" ]; then
-            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          HAS_REQUIRED_SDK=false
+          if [ -d "$SDK_ROOT/platforms/android-36.1" ] && [ -d "$SDK_ROOT/build-tools/36.0.0" ]; then
+            HAS_REQUIRED_SDK=true
           fi
 
-          if [ -z "$SDKMANAGER" ]; then
-            echo "Android SDK Command-line Tools not found; downloading..."
-            mkdir -p "$SDK_ROOT/cmdline-tools"
-            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdline-tools.zip
-            rm -rf /tmp/cmdline-tools-extract
-            unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools-extract
-            rm -rf "$SDK_ROOT/cmdline-tools/latest"
-            mv /tmp/cmdline-tools-extract/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
-            rm -rf /tmp/cmdline-tools.zip /tmp/cmdline-tools-extract
-            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ "$HAS_REQUIRED_SDK" = "false" ]; then
+            if [ ! -e "$SDK_ROOT" ]; then
+              mkdir -p "$SDK_ROOT" 2>/dev/null || SDK_ROOT="$HOME/android-sdk"
+            elif [ ! -w "$SDK_ROOT" ]; then
+              echo "Pre-installed Android SDK at $SDK_ROOT is not writable; using $HOME/android-sdk"
+              SDK_ROOT="$HOME/android-sdk"
+            fi
+            mkdir -p "$SDK_ROOT"
+
+            SDKMANAGER=""
+            if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+              SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+            elif [ -d "$SDK_ROOT/cmdline-tools" ]; then
+              SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+            fi
+
+            if [ -z "$SDKMANAGER" ]; then
+              echo "Android SDK Command-line Tools not found; downloading..."
+              mkdir -p "$SDK_ROOT/cmdline-tools"
+              curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdline-tools.zip
+              rm -rf /tmp/cmdline-tools-extract
+              unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools-extract
+              rm -rf "$SDK_ROOT/cmdline-tools/latest"
+              mv /tmp/cmdline-tools-extract/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
+              rm -rf /tmp/cmdline-tools.zip /tmp/cmdline-tools-extract
+              SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+            fi
+
+            set +o pipefail
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+            set -o pipefail
+
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+              "platform-tools" \
+              "platforms;android-36.1" \
+              "platforms;android-36" \
+              "build-tools;36.0.0"
           fi
 
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-
-          set +o pipefail
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
-          set -o pipefail
-
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
-            "platform-tools" \
-            "platforms;android-36.1" \
-            "platforms;android-36" \
-            "build-tools;36.0.0"
+          if [ -d "$SDK_ROOT/cmdline-tools/latest/bin" ]; then
+            echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          fi
+          if [ -d "$SDK_ROOT/platform-tools" ]; then
+            echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          fi
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
@@ -120,7 +138,7 @@ jobs:
           cd "$PROJECT_DIR"
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
+              tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
             else
               keytool -genkeypair -v -keystore debug.keystore \
                 -storepass android -alias androiddebugkey -keypass android \
@@ -134,11 +152,13 @@ jobs:
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
-          if [ -f "./gradlew" ] && [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
+          if command -v gradle >/dev/null 2>&1 && gradle --version 2>/dev/null | grep -qE "Gradle 9\."; then
+            echo "Using Gradle 9.x from setup-gradle"
+            echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
+          elif [ -f "./gradlew" ] && [ -f "gradle/wrapper/gradle-wrapper.jar" ]; then
             chmod +x ./gradlew
             echo "GRADLE_CMD=./gradlew" >> "$GITHUB_ENV"
           else
-            echo "gradlew/wrapper jar not found in repo; using system gradle 9.3.1"
             echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
           fi
 
@@ -147,8 +167,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
-          "$GRADLE_CMD" :app:assembleDebug --no-daemon \
-            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+          "$GRADLE_CMD" :app:assembleDebug --no-daemon --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
 
       - name: Stage Debug APK
         shell: bash
@@ -170,8 +190,8 @@ jobs:
         shell: bash
         run: |
           cd "$PROJECT_DIR"
-          "$GRADLE_CMD" :app:testDebugUnitTest --no-daemon \
-            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+          "$GRADLE_CMD" :app:testDebugUnitTest --no-daemon --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
 
       - name: Build Release APK (when signing secrets are configured)
         id: release_apk
@@ -185,12 +205,12 @@ jobs:
           cd "$PROJECT_DIR"
           trap 'rm -f my-upload-key.jks' EXIT
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
             export KEYSTORE_PATH="${PWD}/my-upload-key.jks"
             echo "Release keystore SHA fingerprints (pastikan SHA-1 juga ditambahkan di Firebase Console jika pakai Google Sign-In):"
             keytool -list -v -keystore "$KEYSTORE_PATH" -alias upload -storepass "$STORE_PASSWORD" | grep -E "SHA1:|SHA256:" || true
-            "$GRADLE_CMD" :app:assembleRelease --no-daemon \
-              -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+            "$GRADLE_CMD" :app:assembleRelease --no-daemon --max-workers=2 \
+              -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
             cp "$PROJECT_DIR/app/build/outputs/apk/release/app-release.apk" "${{ github.workspace }}/dist-apk/WalkieNet-release.apk"
             echo "built=true" >> "$GITHUB_OUTPUT"
           else
@@ -227,10 +247,25 @@ jobs:
           name: release-apks
           path: dist-apk
 
+      - name: Compute release metadata
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG_NAME="${{ github.ref_name }}"
+            REL_NAME="WalkieNet Android APK (${{ github.ref_name }})"
+          else
+            TAG_NAME="apk-${{ github.run_number }}"
+            REL_NAME="WalkieNet Android APK (Build #${{ github.run_number }})"
+          fi
+          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          echo "release_name=$REL_NAME" >> "$GITHUB_OUTPUT"
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('apk-{0}', github.run_number) }}
-          name: WalkieNet Android APK (${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('Build #{0}', github.run_number) }})
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: ${{ steps.meta.outputs.release_name }}
           files: dist-apk/*.apk
           generate_release_notes: true
