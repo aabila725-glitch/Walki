@@ -34,7 +34,12 @@ if [ -z "${ANDROID_HOME:-}" ] && [ -z "${ANDROID_SDK_ROOT:-}" ]; then
   fi
 fi
 
-# 3. Siapkan debug.keystore jika belum ada
+# 3. Verifikasi konfigurasi Firebase
+if [ ! -f "$ROOT_DIR/app/google-services.json" ]; then
+  echo "PERINGATAN: app/google-services.json tidak ditemukan. Fitur Google Sign-In & Firestore membutuhkan file ini."
+fi
+
+# 4. Siapkan debug.keystore jika belum ada (SHA-1 cocok dengan google-services.json)
 if [ ! -f "$ROOT_DIR/debug.keystore" ]; then
   if [ -f "$ROOT_DIR/debug.keystore.base64" ]; then
     base64 -d "$ROOT_DIR/debug.keystore.base64" > "$ROOT_DIR/debug.keystore"
@@ -56,14 +61,28 @@ else
   exit 1
 fi
 
+mkdir -p "$ROOT_DIR/dist-apk"
+
 if [ "$BUILD_TYPE" = "release" ]; then
-  if [ -z "${STORE_PASSWORD:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
-    echo "ERROR: Untuk build release, set STORE_PASSWORD, KEY_PASSWORD, dan KEYSTORE_PATH (atau taruh my-upload-key.jks di root)."
+  RESOLVED_KEYSTORE="${KEYSTORE_PATH:-$ROOT_DIR/my-upload-key.jks}"
+  if [ ! -f "$RESOLVED_KEYSTORE" ]; then
+    echo "ERROR: Keystore release tidak ditemukan di: $RESOLVED_KEYSTORE"
+    echo "Jalankan 'bash scripts/prepare-apk-signing-secrets.sh' untuk membuatnya."
     exit 1
   fi
-  "$GRADLE_CMD" :app:assembleRelease
-  echo "APK Release selesai dibuat: $ROOT_DIR/app/build/outputs/apk/release/app-release.apk"
+  if [ -z "${STORE_PASSWORD:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
+    echo "ERROR: Untuk build release, set STORE_PASSWORD dan KEY_PASSWORD (opsional KEYSTORE_PATH)."
+    exit 1
+  fi
+  "$GRADLE_CMD" :app:assembleRelease --no-daemon
+  cp "$ROOT_DIR/app/build/outputs/apk/release/app-release.apk" "$ROOT_DIR/dist-apk/WalkieNet-release.apk"
+  echo "APK Release selesai dibuat:"
+  echo "  - $ROOT_DIR/app/build/outputs/apk/release/app-release.apk"
+  echo "  - $ROOT_DIR/dist-apk/WalkieNet-release.apk"
 else
-  "$GRADLE_CMD" :app:assembleDebug
-  echo "APK Debug selesai dibuat: $ROOT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+  "$GRADLE_CMD" :app:assembleDebug --no-daemon
+  cp "$ROOT_DIR/app/build/outputs/apk/debug/app-debug.apk" "$ROOT_DIR/dist-apk/WalkieNet-debug.apk"
+  echo "APK Debug selesai dibuat:"
+  echo "  - $ROOT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+  echo "  - $ROOT_DIR/dist-apk/WalkieNet-debug.apk"
 fi

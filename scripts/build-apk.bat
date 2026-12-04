@@ -4,6 +4,13 @@ setlocal enabledelayedexpansion
 set ROOT_DIR=%~dp0..
 cd /d "%ROOT_DIR%"
 
+set BUILD_TYPE=%~1
+if "%BUILD_TYPE%"=="" set BUILD_TYPE=debug
+
+if not exist app\google-services.json (
+    echo PERINGATAN: app\google-services.json belum ada. Fitur Firebase Auth/Firestore membutuhkan file ini.
+)
+
 if not exist debug.keystore (
     if exist debug.keystore.base64 (
         echo Menyiapkan debug.keystore dari debug.keystore.base64...
@@ -24,9 +31,28 @@ if not defined ANDROID_HOME (
     )
 )
 
-call gradlew.bat :app:assembleDebug
-if errorlevel 1 exit /b 1
+if not exist dist-apk mkdir dist-apk
 
-echo.
-echo APK Debug selesai dibuat:
-echo %CD%\app\build\outputs\apk\debug\app-debug.apk
+if /I "%BUILD_TYPE%"=="release" (
+    if "%STORE_PASSWORD%"=="" (
+        echo ERROR: Set STORE_PASSWORD dan KEY_PASSWORD sebelum build release.
+        exit /b 1
+    )
+    if "%KEY_PASSWORD%"=="" (
+        echo ERROR: Set STORE_PASSWORD dan KEY_PASSWORD sebelum build release.
+        exit /b 1
+    )
+    call gradlew.bat :app:assembleRelease --no-daemon
+    if errorlevel 1 exit /b 1
+    copy /Y app\build\outputs\apk\release\app-release.apk dist-apk\WalkieNet-release.apk >nul
+    echo.
+    echo APK Release selesai dibuat:
+    echo   %CD%\dist-apk\WalkieNet-release.apk
+) else (
+    call gradlew.bat :app:assembleDebug --no-daemon
+    if errorlevel 1 exit /b 1
+    copy /Y app\build\outputs\apk\debug\app-debug.apk dist-apk\WalkieNet-debug.apk >nul
+    echo.
+    echo APK Debug selesai dibuat:
+    echo   %CD%\dist-apk\WalkieNet-debug.apk
+)

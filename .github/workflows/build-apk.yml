@@ -4,6 +4,12 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Terbitkan APK ke GitHub Releases"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -34,6 +40,20 @@ jobs:
           fi
           echo "Using Android project directory: $PROJECT_DIR"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Verify Firebase Android configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          if [ ! -f "app/google-services.json" ]; then
+            echo "ERROR: app/google-services.json tidak ditemukan."
+            exit 1
+          fi
+          if [ ! -f "app/src/main/res/values/firebase_applet_config.xml" ]; then
+            echo "ERROR: app/src/main/res/values/firebase_applet_config.xml tidak ditemukan."
+            exit 1
+          fi
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -163,13 +183,15 @@ jobs:
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
+          trap 'rm -f my-upload-key.jks' EXIT
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
             export KEYSTORE_PATH="${PWD}/my-upload-key.jks"
+            echo "Release keystore SHA fingerprints (pastikan SHA-1 juga ditambahkan di Firebase Console jika pakai Google Sign-In):"
+            keytool -list -v -keystore "$KEYSTORE_PATH" -alias upload -storepass "$STORE_PASSWORD" | grep -E "SHA1:|SHA256:" || true
             "$GRADLE_CMD" :app:assembleRelease --no-daemon \
               -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
             cp "$PROJECT_DIR/app/build/outputs/apk/release/app-release.apk" "${{ github.workspace }}/dist-apk/WalkieNet-release.apk"
-            rm -f my-upload-key.jks
             echo "built=true" >> "$GITHUB_OUTPUT"
           else
             echo "Release signing secrets not configured; skipping release APK."
@@ -184,8 +206,8 @@ jobs:
           path: dist-apk/WalkieNet-release.apk
           if-no-files-found: error
 
-      - name: Stage artifacts for tag release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Stage artifacts for release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
         uses: actions/upload-artifact@v4
         with:
           name: release-apks
@@ -194,7 +216,7 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -205,7 +227,10 @@ jobs:
           name: release-apks
           path: dist-apk
 
-      - name: Publish GitHub Release on version tag
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('apk-{0}', github.run_number) }}
+          name: WalkieNet Android APK (${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('Build #{0}', github.run_number) }})
           files: dist-apk/*.apk
+          generate_release_notes: true
