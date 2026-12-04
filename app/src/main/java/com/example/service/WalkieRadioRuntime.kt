@@ -136,8 +136,12 @@ class WalkieRadioRuntime private constructor(
 
         WalkieConsoleUiState(
             isReady = prefs.clientId.isNotBlank(),
+            isRegistered = prefs.isRegistered,
             clientId = prefs.clientId,
+            fullName = prefs.fullName,
             callsign = callsign,
+            phoneNumber = prefs.phoneNumber,
+            unitOrCity = prefs.unitOrCity,
             connectionState = conn,
             brokerLabel = broker,
             savedGroups = prefs.savedGroups,
@@ -182,7 +186,7 @@ class WalkieRadioRuntime private constructor(
 
     fun shouldKeepRunningInBackground(): Boolean {
         val current = uiState.value
-        return current.backgroundStandbyEnabled && current.activeGroup != null
+        return current.isRegistered && current.backgroundStandbyEnabled && current.activeGroup != null
     }
 
     fun ensureStarted() {
@@ -192,13 +196,18 @@ class WalkieRadioRuntime private constructor(
         }
         isStarted = true
 
-        playbackJob?.cancel()
-        playbackJob = startPlaybackConsumer()
-
         transportJobs?.cancel()
         transportJobs = runtimeScope.launch {
             val transportScope = this
             val initialized = prefsStore.ensureInitialized()
+            if (!initialized.isRegistered) {
+                isStarted = false
+                syncForegroundService(shouldRun = false)
+                return@launch
+            }
+
+            playbackJob?.cancel()
+            playbackJob = startPlaybackConsumer()
             audioEngine.setSpeakerphone(initialized.speakerphoneEnabled)
 
             val net = WalkieInternetTransport(clientId = initialized.clientId)
@@ -269,7 +278,7 @@ class WalkieRadioRuntime private constructor(
                         net.tuneGroup(transportScope, targetGroup, prefs.callsign)
                     }
                     syncForegroundService(
-                        shouldRun = prefs.backgroundStandbyEnabled && targetGroup != null
+                        shouldRun = prefs.isRegistered && prefs.backgroundStandbyEnabled && targetGroup != null
                     )
                 }
             }
@@ -300,7 +309,7 @@ class WalkieRadioRuntime private constructor(
     }
 
     private fun syncForegroundServiceState(state: WalkieConsoleUiState) {
-        syncForegroundService(shouldRun = state.backgroundStandbyEnabled && state.activeGroup != null)
+        syncForegroundService(shouldRun = state.isRegistered && state.backgroundStandbyEnabled && state.activeGroup != null)
     }
 
     private fun syncForegroundService(shouldRun: Boolean) {
@@ -530,6 +539,58 @@ class WalkieRadioRuntime private constructor(
             transport?.dissolveGroup(active)
             prefsStore.removeGroup(active.channelCode)
             _statusMessage.value = "Grup ${active.name} telah dibubarkan."
+        }
+    }
+
+    fun completeRegistration(
+        fullName: String,
+        callsign: String,
+        phoneNumber: String,
+        unitOrCity: String
+    ) {
+        val cleanName = fullName.trim().take(40)
+        val cleanCallsign = callsign.trim().take(24)
+        val cleanPhone = LocalPrefsStore.normalizePhoneNumber(phoneNumber).take(16)
+        val cleanUnit = unitOrCity.trim().take(32)
+
+        if (!LocalPrefsStore.isValidFullName(cleanName)) {
+            _errorMessage.value = "Nama lengkap minimal 2 karakter."
+            return
+        }
+        if (!LocalPrefsStore.isValidCallsign(cleanCallsign)) {
+            _errorMessage.value = "Callsign radio minimal 2 karakter."
+            return
+        }
+        if (!LocalPrefsStore.isValidPhoneNumber(cleanPhone)) {
+            _errorMessage.value = "Nomor HP/WhatsApp harus 9-15 digit angka."
+            return
+        }
+
+        val wasRegistered = uiState.value.isRegistered
+        runtimeScope.launch {
+            prefsStore.completeRegistration(
+                fullName = cleanName,
+                callsign = cleanCallsign,
+                phoneNumber = cleanPhone,
+                unitOrCity = cleanUnit
+            )
+            if (wasRegistered) {
+                transport?.updateCallsign(cleanCallsign)
+                _statusMessage.value = "Data diri operator diperbarui."
+            } else {
+                ensureStarted()
+                _statusMessage.value = "Selamat datang, $cleanCallsign! Pendaftaran berhasil."
+            }
+        }
+    }
+
+    fun resetRegistration() {
+        if (_isTransmitting.value) stopTalking()
+        runtimeScope.launch {
+            prefsStore.resetRegistration()
+            shutdownTransport()
+            syncForegroundService(shouldRun = false)
+            _statusMessage.value = "Silakan daftar diri kembali untuk menggunakan WalkieNet."
         }
     }
 

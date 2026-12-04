@@ -21,8 +21,12 @@ enum class RadioStatus {
 
 data class WalkieConsoleUiState(
     val isReady: Boolean = false,
+    val isRegistered: Boolean = false,
     val clientId: String = "",
+    val fullName: String = "",
     val callsign: String = "Radio",
+    val phoneNumber: String = "",
+    val unitOrCity: String = "",
     val connectionState: BrokerConnectionState = BrokerConnectionState.CONNECTING,
     val brokerLabel: String = "",
     val savedGroups: List<SavedGroup> = emptyList(),
@@ -54,6 +58,15 @@ class WalkieViewModel(
     init {
         runtime.onUiAttached()
     }
+
+    fun completeRegistration(
+        fullName: String,
+        callsign: String,
+        phoneNumber: String,
+        unitOrCity: String
+    ) = runtime.completeRegistration(fullName, callsign, phoneNumber, unitOrCity)
+
+    fun resetRegistration() = runtime.resetRegistration()
 
     fun reconnectInternet() = runtime.reconnectInternet()
 

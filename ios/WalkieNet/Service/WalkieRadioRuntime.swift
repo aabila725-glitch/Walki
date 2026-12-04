@@ -8,8 +8,12 @@ final class WalkieRadioRuntime: ObservableObject {
     private static let maxBurstMillis: Int64 = 22_000
 
     @Published private(set) var isReady: Bool = false
+    @Published private(set) var isRegistered: Bool = false
     @Published private(set) var clientId: String = ""
+    @Published private(set) var fullName: String = ""
     @Published private(set) var callsign: String = "Radio"
+    @Published private(set) var phoneNumber: String = ""
+    @Published private(set) var unitOrCity: String = ""
     @Published private(set) var connectionState: BrokerConnectionState = .connecting
     @Published private(set) var brokerLabel: String = ""
     @Published private(set) var savedGroups: [SavedGroup] = []
@@ -87,11 +91,12 @@ final class WalkieRadioRuntime: ObservableObject {
 
     func ensureStarted() {
         refreshAudioPermission()
+        let initialized = prefsStore.ensureInitialized()
+        applyPrefs(initialized)
+        guard initialized.isRegistered else { return }
         guard !isStarted else { return }
         isStarted = true
 
-        let initialized = prefsStore.ensureInitialized()
-        applyPrefs(initialized)
         audioEngine.setSpeakerphone(initialized.speakerphoneEnabled)
         audioEngine.setBackgroundKeepAlive(initialized.backgroundStandbyEnabled && activeGroup != nil)
         if initialized.backgroundStandbyEnabled {
@@ -192,7 +197,7 @@ final class WalkieRadioRuntime: ObservableObject {
     }
 
     func shouldKeepRunningInBackground() -> Bool {
-        backgroundStandbyEnabled && activeGroup != nil
+        isRegistered && backgroundStandbyEnabled && activeGroup != nil
     }
 
     private func shutdownTransport() {
@@ -360,6 +365,55 @@ final class WalkieRadioRuntime: ObservableObject {
         let prefs = prefsStore.removeGroup(active.channelCode)
         applyPrefs(prefs)
         statusMessage = "Grup \(active.name) telah dibubarkan."
+    }
+
+    func completeRegistration(
+        fullName: String,
+        callsign: String,
+        phoneNumber: String,
+        unitOrCity: String
+    ) {
+        let cleanName = String(fullName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+        let cleanCallsign = String(callsign.trimmingCharacters(in: .whitespacesAndNewlines).prefix(24))
+        let cleanPhone = String(LocalPrefsStore.normalizePhoneNumber(phoneNumber).prefix(16))
+        let cleanUnit = String(unitOrCity.trimmingCharacters(in: .whitespacesAndNewlines).prefix(32))
+
+        guard LocalPrefsStore.isValidFullName(cleanName) else {
+            errorMessage = "Nama lengkap minimal 2 karakter."
+            return
+        }
+        guard LocalPrefsStore.isValidCallsign(cleanCallsign) else {
+            errorMessage = "Callsign radio minimal 2 karakter."
+            return
+        }
+        guard LocalPrefsStore.isValidPhoneNumber(cleanPhone) else {
+            errorMessage = "Nomor HP/WhatsApp harus 9-15 digit angka."
+            return
+        }
+
+        let wasRegistered = isRegistered
+        let prefs = prefsStore.completeRegistration(
+            fullName: cleanName,
+            callsign: cleanCallsign,
+            phoneNumber: cleanPhone,
+            unitOrCity: cleanUnit
+        )
+        applyPrefs(prefs)
+        if wasRegistered {
+            transport?.updateCallsign(cleanCallsign)
+            statusMessage = "Data diri operator diperbarui."
+        } else {
+            ensureStarted()
+            statusMessage = "Selamat datang, \(cleanCallsign)! Pendaftaran berhasil."
+        }
+    }
+
+    func resetRegistration() {
+        if isTransmitting { stopTalking() }
+        let prefs = prefsStore.resetRegistration()
+        applyPrefs(prefs)
+        shutdownTransport()
+        statusMessage = "Silakan daftar diri kembali untuk menggunakan WalkieNet."
     }
 
     func updateCallsign(_ newCallsign: String) {
@@ -575,8 +629,12 @@ final class WalkieRadioRuntime: ObservableObject {
 
     private func applyPrefs(_ prefs: LocalWalkiePrefs) {
         isReady = !prefs.clientId.isEmpty
+        isRegistered = prefs.isRegistered
         clientId = prefs.clientId
+        fullName = prefs.fullName
         callsign = prefs.callsign.isEmpty ? "Radio" : prefs.callsign
+        phoneNumber = prefs.phoneNumber
+        unitOrCity = prefs.unitOrCity
         savedGroups = prefs.savedGroups
         activeGroup = prefs.savedGroups.first(where: { $0.channelCode == prefs.activeChannelCode })
         rogerBeepEnabled = prefs.rogerBeepEnabled
@@ -590,7 +648,7 @@ final class WalkieRadioRuntime: ObservableObject {
             remoteBusyCallsign = ""
             transport?.tuneGroup(activeGroup, callsign: callsign)
         }
-        audioEngine.setBackgroundKeepAlive(backgroundStandbyEnabled && activeGroup != nil)
+        audioEngine.setBackgroundKeepAlive(isRegistered && backgroundStandbyEnabled && activeGroup != nil)
         recomputeDerivedState()
     }
 

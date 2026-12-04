@@ -36,4 +36,14 @@ final class WalkieNetTests: XCTestCase {
         XCTAssertTrue(BuiltInChannels.isBuiltIn("ch01"))
         XCTAssertFalse(BuiltInChannels.isBuiltIn("ALFA01"))
     }
+
+    func testRegistrationValidation() {
+        XCTAssertTrue(LocalPrefsStore.isValidFullName("Budi Santoso"))
+        XCTAssertFalse(LocalPrefsStore.isValidFullName("A"))
+        XCTAssertTrue(LocalPrefsStore.isValidCallsign("Elang-01"))
+        XCTAssertFalse(LocalPrefsStore.isValidCallsign(" "))
+        XCTAssertEqual(LocalPrefsStore.normalizePhoneNumber("+62 812-3456-7890"), "+6281234567890")
+        XCTAssertTrue(LocalPrefsStore.isValidPhoneNumber("081234567890"))
+        XCTAssertFalse(LocalPrefsStore.isValidPhoneNumber("12345"))
+    }
 }

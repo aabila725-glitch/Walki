@@ -209,8 +209,9 @@ fun WalkieScreen(
     }
 
     var askedNotificationOnce by remember { mutableStateOf(false) }
-    LaunchedEffect(data.activeGroup?.channelCode, data.backgroundStandbyEnabled) {
+    LaunchedEffect(data.isRegistered, data.activeGroup?.channelCode, data.backgroundStandbyEnabled) {
         if (
+            data.isRegistered &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !hasNotificationPermission &&
             !askedNotificationOnce &&
@@ -261,6 +262,14 @@ fun WalkieScreen(
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = SignalOrange)
                 }
+            } else if (!data.isRegistered) {
+                RegistrationScreen(
+                    initialFullName = data.fullName,
+                    initialCallsign = if (data.callsign == "Radio") "" else data.callsign,
+                    initialPhoneNumber = data.phoneNumber,
+                    initialUnitOrCity = data.unitOrCity,
+                    onSubmitRegistration = viewModel::completeRegistration
+                )
             } else {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val isExpanded = maxWidth >= 720.dp
@@ -525,9 +534,17 @@ fun WalkieScreen(
                     }
 
                     if (showCallsignDialog) {
-                        EditCallsignDialog(
-                            currentCallsign = data.callsign,
-                            onSave = viewModel::updateCallsign,
+                        OperatorProfileDialog(
+                            fullName = data.fullName,
+                            callsign = data.callsign,
+                            phoneNumber = data.phoneNumber,
+                            unitOrCity = data.unitOrCity,
+                            onSaveProfile = viewModel::completeRegistration,
+                            onResetRegistration = {
+                                showGroupSheet = false
+                                showManageGroupDialog = false
+                                viewModel.resetRegistration()
+                            },
                             onDismiss = { showCallsignDialog = false }
                         )
                     }

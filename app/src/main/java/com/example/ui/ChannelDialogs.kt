@@ -59,7 +59,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.LocalPrefsStore
 import com.example.data.PublicGroupSummary
 import com.example.data.SavedGroup
 import com.example.ui.theme.ChassisDeep
@@ -745,6 +747,119 @@ fun EditCallsignDialog(
                     onDismiss()
                 },
                 enabled = value.trim().length in 2..24,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SignalOrange,
+                    contentColor = ChassisDeep
+                ),
+                modifier = Modifier.testTag("save_callsign_button")
+            ) {
+                Text("Simpan")
+            }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss) {
+                Text("Batal")
+            }
+        }
+    )
+}
+
+@Composable
+fun OperatorProfileDialog(
+    fullName: String,
+    callsign: String,
+    phoneNumber: String,
+    unitOrCity: String,
+    onSaveProfile: (
+        fullName: String,
+        callsign: String,
+        phoneNumber: String,
+        unitOrCity: String
+    ) -> Unit,
+    onResetRegistration: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var nameValue by remember(fullName) { mutableStateOf(fullName) }
+    var callsignValue by remember(callsign) { mutableStateOf(callsign) }
+    var phoneValue by remember(phoneNumber) { mutableStateOf(phoneNumber) }
+    var unitValue by remember(unitOrCity) { mutableStateOf(unitOrCity) }
+
+    val valid = LocalPrefsStore.isValidFullName(nameValue) &&
+        LocalPrefsStore.isValidCallsign(callsignValue) &&
+        LocalPrefsStore.isValidPhoneNumber(phoneValue)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = PanelSurface,
+        title = { Text("Profil Operator") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = nameValue,
+                    onValueChange = { nameValue = it.take(40) },
+                    label = { Text("Nama Lengkap *") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("profile_fullname_input")
+                )
+                OutlinedTextField(
+                    value = callsignValue,
+                    onValueChange = { callsignValue = it.take(24) },
+                    label = { Text("Callsign Radio *") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("callsign_input")
+                )
+                OutlinedTextField(
+                    value = phoneValue,
+                    onValueChange = { input ->
+                        phoneValue = buildString {
+                            input.forEachIndexed { idx, c ->
+                                if (c.isDigit() || (idx == 0 && c == '+')) append(c)
+                            }
+                        }.take(16)
+                    },
+                    label = { Text("Nomor HP / WhatsApp *") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("profile_phone_input")
+                )
+                OutlinedTextField(
+                    value = unitValue,
+                    onValueChange = { unitValue = it.take(32) },
+                    label = { Text("Tim / Komunitas / Kota") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("profile_unit_input")
+                )
+                OutlinedButton(
+                    onClick = {
+                        onResetRegistration()
+                        onDismiss()
+                    },
+                    border = BorderStroke(1.dp, SignalRed),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("reset_registration_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.ExitToApp, contentDescription = null, tint = SignalRed)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Daftar Ulang (Ganti Operator)", color = SignalRed)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSaveProfile(nameValue, callsignValue, phoneValue, unitValue)
+                    onDismiss()
+                },
+                enabled = valid,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = SignalOrange,
                     contentColor = ChassisDeep

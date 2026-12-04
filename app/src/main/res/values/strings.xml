@@ -19,4 +19,10 @@
     <string name="notif_channel_name">Siaga Radio WalkieNet</string>
     <string name="notif_channel_desc">Menjaga koneksi grup dan penerimaan suara tetap aktif meski keluar dari aplikasi.</string>
     <string name="notif_action_turn_off">Matikan</string>
+    <string name="reg_badge_required">WAJIB DAFTAR DIRI</string>
+    <string name="reg_title">Registrasi Operator WalkieNet</string>
+    <string name="reg_subtitle">Lengkapi identitas operator Anda sebelum masuk ke saluran komunikasi walkie-talkie.</string>
+    <string name="reg_submit_button">Daftar &amp; Masuk Radio</string>
+    <string name="reg_agree_terms">Saya menyatakan data diri ini benar dan siap menjaga etika komunikasi di WalkieNet.</string>
+    <string name="profile_dialog_title">Profil Operator</string>
 </resources>

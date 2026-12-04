@@ -1,8 +1,13 @@
 import Foundation
 
 struct LocalWalkiePrefs: Equatable, Sendable {
+    var isRegistered: Bool = false
     var clientId: String = ""
+    var fullName: String = ""
     var callsign: String = ""
+    var phoneNumber: String = ""
+    var unitOrCity: String = ""
+    var registeredAtMs: Int64 = 0
     var savedGroups: [SavedGroup] = []
     var activeChannelCode: String? = nil
     var rogerBeepEnabled: Bool = true
@@ -12,8 +17,13 @@ struct LocalWalkiePrefs: Equatable, Sendable {
 
 final class LocalPrefsStore {
     private enum Keys {
+        static let isRegistered = "walkienet_is_registered"
         static let clientId = "walkienet_client_id"
+        static let fullName = "walkienet_full_name"
         static let callsign = "walkienet_callsign"
+        static let phoneNumber = "walkienet_phone_number"
+        static let unitOrCity = "walkienet_unit_or_city"
+        static let registeredAtMs = "walkienet_registered_at_ms"
         static let savedGroups = "walkienet_saved_channels_json"
         static let activeChannel = "walkienet_active_channel_code"
         static let rogerBeep = "walkienet_roger_beep_enabled"
@@ -42,8 +52,13 @@ final class LocalPrefsStore {
         let backgroundStandby = defaults.object(forKey: Keys.backgroundStandby) as? Bool ?? true
 
         return LocalWalkiePrefs(
+            isRegistered: defaults.bool(forKey: Keys.isRegistered),
             clientId: defaults.string(forKey: Keys.clientId) ?? "",
+            fullName: defaults.string(forKey: Keys.fullName) ?? "",
             callsign: defaults.string(forKey: Keys.callsign) ?? "",
+            phoneNumber: defaults.string(forKey: Keys.phoneNumber) ?? "",
+            unitOrCity: defaults.string(forKey: Keys.unitOrCity) ?? "",
+            registeredAtMs: (defaults.object(forKey: Keys.registeredAtMs) as? NSNumber)?.int64Value ?? 0,
             savedGroups: merged,
             activeChannelCode: activeCode,
             rogerBeepEnabled: rogerBeep,
@@ -56,31 +71,67 @@ final class LocalPrefsStore {
     func ensureInitialized() -> LocalWalkiePrefs {
         var current = loadSnapshot()
         let rawActive = defaults.string(forKey: Keys.activeChannel) ?? ""
-        let needsIdOrCallsign = current.clientId.isEmpty || current.callsign.isEmpty
+        let needsId = current.clientId.isEmpty
         let needsActive = rawActive.isEmpty
 
-        if !needsIdOrCallsign && !needsActive {
+        if !needsId && !needsActive {
             return current
         }
 
         let newId = current.clientId.isEmpty
             ? "wn_\(String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(10)))"
             : current.clientId
-        let newCallsign = current.callsign.isEmpty
-            ? "Radio-\(Int.random(in: 100...999))"
-            : current.callsign
         let active = current.activeChannelCode ?? BuiltInChannels.defaultCode
 
         defaults.set(newId, forKey: Keys.clientId)
-        defaults.set(newCallsign, forKey: Keys.callsign)
         if rawActive.isEmpty {
             defaults.set(active, forKey: Keys.activeChannel)
         }
 
         current.clientId = newId
-        current.callsign = newCallsign
         current.activeChannelCode = active
         return current
+    }
+
+    @discardableResult
+    func completeRegistration(
+        fullName: String,
+        callsign: String,
+        phoneNumber: String,
+        unitOrCity: String
+    ) -> LocalWalkiePrefs {
+        let cleanName = String(fullName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+        let cleanCallsign = String(callsign.trimmingCharacters(in: .whitespacesAndNewlines).prefix(24))
+        let cleanPhone = String(Self.normalizePhoneNumber(phoneNumber).prefix(16))
+        let cleanUnit = String(unitOrCity.trimmingCharacters(in: .whitespacesAndNewlines).prefix(32))
+        guard Self.isValidFullName(cleanName),
+              Self.isValidCallsign(cleanCallsign),
+              Self.isValidPhoneNumber(cleanPhone) else {
+            return loadSnapshot()
+        }
+
+        if (defaults.string(forKey: Keys.clientId) ?? "").isEmpty {
+            let newId = "wn_\(String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(10)))"
+            defaults.set(newId, forKey: Keys.clientId)
+        }
+        defaults.set(true, forKey: Keys.isRegistered)
+        defaults.set(cleanName, forKey: Keys.fullName)
+        defaults.set(cleanCallsign, forKey: Keys.callsign)
+        defaults.set(cleanPhone, forKey: Keys.phoneNumber)
+        defaults.set(cleanUnit, forKey: Keys.unitOrCity)
+        if defaults.object(forKey: Keys.registeredAtMs) == nil {
+            defaults.set(Int64(Date().timeIntervalSince1970 * 1000), forKey: Keys.registeredAtMs)
+        }
+        if (defaults.string(forKey: Keys.activeChannel) ?? "").isEmpty {
+            defaults.set(BuiltInChannels.defaultCode, forKey: Keys.activeChannel)
+        }
+        return loadSnapshot()
+    }
+
+    @discardableResult
+    func resetRegistration() -> LocalWalkiePrefs {
+        defaults.set(false, forKey: Keys.isRegistered)
+        return loadSnapshot()
     }
 
     func setCallsign(_ callsign: String) -> LocalWalkiePrefs {
@@ -213,6 +264,28 @@ final class LocalPrefsStore {
         return code.unicodeScalars.allSatisfy {
             ($0.value >= 65 && $0.value <= 90) || ($0.value >= 48 && $0.value <= 57)
         }
+    }
+
+    static func isValidFullName(_ raw: String) -> Bool {
+        let len = raw.trimmingCharacters(in: .whitespacesAndNewlines).count
+        return (2...40).contains(len)
+    }
+
+    static func isValidCallsign(_ raw: String) -> Bool {
+        let len = raw.trimmingCharacters(in: .whitespacesAndNewlines).count
+        return (2...24).contains(len)
+    }
+
+    static func normalizePhoneNumber(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasPlus = trimmed.hasPrefix("+")
+        let digits = String(trimmed.unicodeScalars.filter { $0.value >= 48 && $0.value <= 57 })
+        return (hasPlus && !digits.isEmpty) ? "+\(digits)" : digits
+    }
+
+    static func isValidPhoneNumber(_ raw: String) -> Bool {
+        let digitCount = raw.unicodeScalars.filter { $0.value >= 48 && $0.value <= 57 }.count
+        return (9...15).contains(digitCount)
     }
 
     static func generateChannelCode() -> String {

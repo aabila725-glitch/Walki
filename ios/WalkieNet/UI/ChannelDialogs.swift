@@ -671,3 +671,145 @@ struct EditCallsignSheet: View {
         .preferredColorScheme(.dark)
     }
 }
+
+struct OperatorProfileSheet: View {
+    let fullName: String
+    let callsign: String
+    let phoneNumber: String
+    let unitOrCity: String
+    let onSaveProfile: (String, String, String, String) -> Void
+    let onResetRegistration: () -> Void
+    let onDismiss: () -> Void
+
+    @State private var nameValue: String = ""
+    @State private var callsignValue: String = ""
+    @State private var phoneValue: String = ""
+    @State private var unitValue: String = ""
+
+    private var isValid: Bool {
+        LocalPrefsStore.isValidFullName(nameValue) &&
+        LocalPrefsStore.isValidCallsign(callsignValue) &&
+        LocalPrefsStore.isValidPhoneNumber(phoneValue)
+    }
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                WalkieTheme.panelSurface.ignoresSafeArea()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("Nama Lengkap *")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(WalkieTheme.textSecondary)
+                        TextField("Nama Lengkap", text: $nameValue)
+                            .padding(12)
+                            .background(WalkieTheme.panelElevated)
+                            .cornerRadius(12)
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(WalkieTheme.panelBorder, lineWidth: 1))
+                            .foregroundColor(WalkieTheme.textPrimary)
+                            .onChange(of: nameValue) { val in
+                                if val.count > 40 { nameValue = String(val.prefix(40)) }
+                            }
+
+                        Text("Callsign Radio *")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(WalkieTheme.textSecondary)
+                        TextField("Callsign Radio", text: $callsignValue)
+                            .disableAutocorrection(true)
+                            .padding(12)
+                            .background(WalkieTheme.panelElevated)
+                            .cornerRadius(12)
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(WalkieTheme.panelBorder, lineWidth: 1))
+                            .foregroundColor(WalkieTheme.textPrimary)
+                            .onChange(of: callsignValue) { val in
+                                if val.count > 24 { callsignValue = String(val.prefix(24)) }
+                            }
+
+                        Text("Nomor HP / WhatsApp *")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(WalkieTheme.textSecondary)
+                        TextField("Nomor HP", text: $phoneValue)
+                            .keyboardType(.phonePad)
+                            .padding(12)
+                            .background(WalkieTheme.panelElevated)
+                            .cornerRadius(12)
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(WalkieTheme.panelBorder, lineWidth: 1))
+                            .foregroundColor(WalkieTheme.textPrimary)
+                            .onChange(of: phoneValue) { val in
+                                var out = ""
+                                for (idx, scalar) in val.unicodeScalars.enumerated() {
+                                    if (scalar.value >= 48 && scalar.value <= 57) || (idx == 0 && scalar.value == 43) {
+                                        out.unicodeScalars.append(scalar)
+                                    }
+                                }
+                                let clamped = String(out.prefix(16))
+                                if clamped != val { phoneValue = clamped }
+                            }
+
+                        Text("Tim / Komunitas / Kota")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(WalkieTheme.textSecondary)
+                        TextField("Tim / Komunitas / Kota", text: $unitValue)
+                            .padding(12)
+                            .background(WalkieTheme.panelElevated)
+                            .cornerRadius(12)
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(WalkieTheme.panelBorder, lineWidth: 1))
+                            .foregroundColor(WalkieTheme.textPrimary)
+                            .onChange(of: unitValue) { val in
+                                if val.count > 32 { unitValue = String(val.prefix(32)) }
+                            }
+
+                        Button {
+                            onSaveProfile(nameValue, callsignValue, phoneValue, unitValue)
+                            onDismiss()
+                        } label: {
+                            Text("Simpan")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                                .background(isValid ? WalkieTheme.signalOrange : WalkieTheme.panelBorder)
+                                .foregroundColor(WalkieTheme.chassisDeep)
+                                .cornerRadius(12)
+                        }
+                        .disabled(!isValid)
+
+                        Button {
+                            onResetRegistration()
+                            onDismiss()
+                        } label: {
+                            HStack {
+                                Image(systemName: "rectangle.portrait.and.arrow.right")
+                                Text("Daftar Ulang (Ganti Operator)")
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .foregroundColor(WalkieTheme.signalRed)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12)
+                                    .stroke(WalkieTheme.signalRed, lineWidth: 1)
+                            )
+                        }
+                    }
+                    .padding(20)
+                }
+            }
+            .navigationTitle("Profil Operator")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Batal") { onDismiss() }
+                        .foregroundColor(WalkieTheme.textSecondary)
+                }
+            }
+            .onAppear {
+                nameValue = fullName
+                callsignValue = callsign
+                phoneValue = phoneNumber
+                unitValue = unitOrCity
+            }
+        }
+        .navigationViewStyle(.stack)
+        .preferredColorScheme(.dark)
+    }
+}

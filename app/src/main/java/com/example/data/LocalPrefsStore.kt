@@ -11,13 +11,17 @@ import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
-import kotlin.random.Random
 
 private val Context.walkieDataStore by preferencesDataStore(name = "walkienet_prefs")
 
 data class LocalWalkiePrefs(
+    val isRegistered: Boolean = false,
     val clientId: String = "",
+    val fullName: String = "",
     val callsign: String = "",
+    val phoneNumber: String = "",
+    val unitOrCity: String = "",
+    val registeredAtMs: Long = 0L,
     val savedGroups: List<SavedGroup> = emptyList(),
     val activeChannelCode: String? = null,
     val rogerBeepEnabled: Boolean = true,
@@ -27,14 +31,35 @@ data class LocalWalkiePrefs(
 
 class LocalPrefsStore(private val context: Context) {
 
-    private companion object {
-        val KEY_CLIENT_ID = stringPreferencesKey("client_id")
-        val KEY_CALLSIGN = stringPreferencesKey("callsign")
-        val KEY_SAVED_GROUPS = stringPreferencesKey("saved_channels_json")
-        val KEY_ACTIVE_CHANNEL = stringPreferencesKey("active_channel_code")
-        val KEY_ROGER_BEEP = booleanPreferencesKey("roger_beep_enabled")
-        val KEY_SPEAKERPHONE = booleanPreferencesKey("speakerphone_enabled")
-        val KEY_BACKGROUND_STANDBY = booleanPreferencesKey("background_standby_enabled")
+    companion object {
+        private val KEY_IS_REGISTERED = booleanPreferencesKey("is_registered")
+        private val KEY_CLIENT_ID = stringPreferencesKey("client_id")
+        private val KEY_FULL_NAME = stringPreferencesKey("full_name")
+        private val KEY_CALLSIGN = stringPreferencesKey("callsign")
+        private val KEY_PHONE_NUMBER = stringPreferencesKey("phone_number")
+        private val KEY_UNIT_CITY = stringPreferencesKey("unit_or_city")
+        private val KEY_REGISTERED_AT_MS = stringPreferencesKey("registered_at_ms")
+        private val KEY_SAVED_GROUPS = stringPreferencesKey("saved_channels_json")
+        private val KEY_ACTIVE_CHANNEL = stringPreferencesKey("active_channel_code")
+        private val KEY_ROGER_BEEP = booleanPreferencesKey("roger_beep_enabled")
+        private val KEY_SPEAKERPHONE = booleanPreferencesKey("speakerphone_enabled")
+        private val KEY_BACKGROUND_STANDBY = booleanPreferencesKey("background_standby_enabled")
+
+        fun isValidFullName(raw: String): Boolean = raw.trim().length in 2..40
+
+        fun isValidCallsign(raw: String): Boolean = raw.trim().length in 2..24
+
+        fun normalizePhoneNumber(raw: String): String {
+            val trimmed = raw.trim()
+            val hasLeadingPlus = trimmed.startsWith("+")
+            val digits = trimmed.filter { it.isDigit() }
+            return if (hasLeadingPlus && digits.isNotEmpty()) "+$digits" else digits
+        }
+
+        fun isValidPhoneNumber(raw: String): Boolean {
+            val digitsCount = raw.count { it.isDigit() }
+            return digitsCount in 9..15
+        }
     }
 
     val prefsFlow: Flow<LocalWalkiePrefs> = context.walkieDataStore.data.map { prefs ->
@@ -46,8 +71,13 @@ class LocalPrefsStore(private val context: Context) {
         } ?: BuiltInChannels.DEFAULT_CODE
 
         LocalWalkiePrefs(
+            isRegistered = prefs[KEY_IS_REGISTERED] ?: false,
             clientId = prefs[KEY_CLIENT_ID].orEmpty(),
+            fullName = prefs[KEY_FULL_NAME].orEmpty(),
             callsign = prefs[KEY_CALLSIGN].orEmpty(),
+            phoneNumber = prefs[KEY_PHONE_NUMBER].orEmpty(),
+            unitOrCity = prefs[KEY_UNIT_CITY].orEmpty(),
+            registeredAtMs = prefs[KEY_REGISTERED_AT_MS]?.toLongOrNull() ?: 0L,
             savedGroups = mergedGroups,
             activeChannelCode = activeCode,
             rogerBeepEnabled = prefs[KEY_ROGER_BEEP] ?: true,
@@ -58,30 +88,65 @@ class LocalPrefsStore(private val context: Context) {
 
     suspend fun ensureInitialized(): LocalWalkiePrefs {
         val current = prefsFlow.first()
-        val needsIdOrCallsign = current.clientId.isBlank() || current.callsign.isBlank()
+        val needsId = current.clientId.isBlank()
         val rawPrefs = context.walkieDataStore.data.first()
         val needsDefaultActive = rawPrefs[KEY_ACTIVE_CHANNEL].isNullOrBlank()
 
-        if (!needsIdOrCallsign && !needsDefaultActive) {
+        if (!needsId && !needsDefaultActive) {
             return current
         }
 
         val newId = current.clientId.ifBlank { "wn_${UUID.randomUUID().toString().take(10)}" }
-        val newCallsign = current.callsign.ifBlank { "Radio-${Random.nextInt(100, 999)}" }
         val active = current.activeChannelCode ?: BuiltInChannels.DEFAULT_CODE
 
         context.walkieDataStore.edit { prefs ->
             prefs[KEY_CLIENT_ID] = newId
-            prefs[KEY_CALLSIGN] = newCallsign
             if (prefs[KEY_ACTIVE_CHANNEL].isNullOrBlank()) {
                 prefs[KEY_ACTIVE_CHANNEL] = active
             }
         }
         return current.copy(
             clientId = newId,
-            callsign = newCallsign,
             activeChannelCode = active
         )
+    }
+
+    suspend fun completeRegistration(
+        fullName: String,
+        callsign: String,
+        phoneNumber: String,
+        unitOrCity: String
+    ) {
+        val cleanName = fullName.trim().take(40)
+        val cleanCallsign = callsign.trim().take(24)
+        val cleanPhone = normalizePhoneNumber(phoneNumber).take(16)
+        val cleanUnit = unitOrCity.trim().take(32)
+        if (!isValidFullName(cleanName) || !isValidCallsign(cleanCallsign) || !isValidPhoneNumber(cleanPhone)) {
+            return
+        }
+        val nowMs = System.currentTimeMillis()
+        context.walkieDataStore.edit { prefs ->
+            if (prefs[KEY_CLIENT_ID].isNullOrBlank()) {
+                prefs[KEY_CLIENT_ID] = "wn_${UUID.randomUUID().toString().take(10)}"
+            }
+            prefs[KEY_IS_REGISTERED] = true
+            prefs[KEY_FULL_NAME] = cleanName
+            prefs[KEY_CALLSIGN] = cleanCallsign
+            prefs[KEY_PHONE_NUMBER] = cleanPhone
+            prefs[KEY_UNIT_CITY] = cleanUnit
+            if (prefs[KEY_REGISTERED_AT_MS].isNullOrBlank()) {
+                prefs[KEY_REGISTERED_AT_MS] = nowMs.toString()
+            }
+            if (prefs[KEY_ACTIVE_CHANNEL].isNullOrBlank()) {
+                prefs[KEY_ACTIVE_CHANNEL] = BuiltInChannels.DEFAULT_CODE
+            }
+        }
+    }
+
+    suspend fun resetRegistration() {
+        context.walkieDataStore.edit { prefs ->
+            prefs[KEY_IS_REGISTERED] = false
+        }
     }
 
     suspend fun setCallsign(callsign: String) {

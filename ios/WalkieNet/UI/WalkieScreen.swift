@@ -38,6 +38,14 @@ struct WalkieScreen: View {
                 ProgressView()
                     .tint(WalkieTheme.signalOrange)
                     .scaleEffect(1.2)
+            } else if !runtime.isRegistered {
+                RegistrationView(
+                    initialFullName: runtime.fullName,
+                    initialCallsign: runtime.callsign == "Radio" ? "" : runtime.callsign,
+                    initialPhoneNumber: runtime.phoneNumber,
+                    initialUnitOrCity: runtime.unitOrCity,
+                    onSubmitRegistration: runtime.completeRegistration
+                )
             } else {
                 GeometryReader { geo in
                     let isExpanded = horizontalSizeClass == .regular || geo.size.width >= 720
@@ -157,9 +165,16 @@ struct WalkieScreen: View {
                     onDismiss: { activeSheet = nil }
                 )
             case .editCallsign:
-                EditCallsignSheet(
-                    currentCallsign: runtime.callsign,
-                    onSave: runtime.updateCallsign,
+                OperatorProfileSheet(
+                    fullName: runtime.fullName,
+                    callsign: runtime.callsign,
+                    phoneNumber: runtime.phoneNumber,
+                    unitOrCity: runtime.unitOrCity,
+                    onSaveProfile: runtime.completeRegistration,
+                    onResetRegistration: {
+                        activeSheet = nil
+                        runtime.resetRegistration()
+                    },
                     onDismiss: { activeSheet = nil }
                 )
             case .shareInvite(let group):
