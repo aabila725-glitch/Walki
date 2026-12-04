@@ -23,14 +23,3 @@ debug.keystore
 .build-outputs/
 dist-apk/
 *-debug.log
-
-# iOS / Xcode / CocoaPods generated artifacts
-ios/Pods/
-ios/*.xcworkspace/
-ios/build*/
-dist-ipa*/
-*.ipa
-*.xcarchive
-*.mobileprovision
-*.p12
-
