@@ -29,6 +29,7 @@
     <string name="auth_title">Masuk ke WalkieNet</string>
     <string name="auth_subtitle">Masuk dengan akun Google Anda untuk mengakses jaringan radio walkie-talkie.</string>
     <string name="auth_google_button">Masuk dengan Google</string>
+    <string name="auth_google_browser_button">Masuk Google lewat Browser</string>
     <string name="settings_menu">Settings</string>
     <string name="owner_dashboard_title">Owner Dashboard</string>
 </resources>
