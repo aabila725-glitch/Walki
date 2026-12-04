@@ -41,18 +41,46 @@ jobs:
           echo "Using Android project directory: $PROJECT_DIR"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-      - name: Verify Firebase Android configuration
+      - name: Restore & verify Firebase Android configuration
         shell: bash
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          FIREBASE_APPLET_CONFIG_XML: ${{ secrets.FIREBASE_APPLET_CONFIG_XML }}
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
+
           if [ ! -f "app/google-services.json" ]; then
-            echo "ERROR: app/google-services.json tidak ditemukan."
-            exit 1
+            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+              echo "Restoring app/google-services.json from GOOGLE_SERVICES_JSON secret..."
+              printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+              echo "Restoring app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret..."
+              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 -d > app/google-services.json
+            else
+              echo "ERROR: app/google-services.json tidak ditemukan di repositori GitHub."
+              echo ""
+              echo "Penyebab: File app/google-services.json belum ikut ter-push ke GitHub (sering terfilter otomatis karena berisi Firebase API key)."
+              echo "Cara memperbaiki (pilih salah satu):"
+              echo "  1) Buka GitHub Repo -> Settings -> Secrets and variables -> Actions -> New repository secret"
+              echo "     Nama secret: GOOGLE_SERVICES_JSON"
+              echo "     Isi secret : tempel seluruh isi file app/google-services.json dari AI Studio / Firebase Console."
+              echo "  2) Atau commit langsung file app/google-services.json ke folder app/ di repositori GitHub Anda."
+              exit 1
+            fi
           fi
+
           if [ ! -f "app/src/main/res/values/firebase_applet_config.xml" ]; then
-            echo "ERROR: app/src/main/res/values/firebase_applet_config.xml tidak ditemukan."
-            exit 1
+            if [ -n "$FIREBASE_APPLET_CONFIG_XML" ]; then
+              echo "Restoring firebase_applet_config.xml from FIREBASE_APPLET_CONFIG_XML secret..."
+              mkdir -p app/src/main/res/values
+              printf '%s\n' "$FIREBASE_APPLET_CONFIG_XML" > app/src/main/res/values/firebase_applet_config.xml
+            else
+              echo "ERROR: app/src/main/res/values/firebase_applet_config.xml tidak ditemukan."
+              echo "Tambahkan file tersebut ke repo atau simpan isinya ke secret FIREBASE_APPLET_CONFIG_XML."
+              exit 1
+            fi
           fi
 
       - name: Set up JDK 21

@@ -12,8 +12,9 @@ Tidak perlu install Android Studio atau Android SDK di komputer Anda. Workflow d
 
 Cara menjalankan di GitHub:
 1. Push repositori ini ke GitHub (`main` / `master`), atau buka tab **Actions → Build Android APK → Run workflow**.
-2. Centang opsi **Terbitkan APK ke GitHub Releases** jika ingin langsung mengunggah APK ke halaman Releases.
-3. Setelah workflow selesai (hijau), buka bagian **Artifacts** (atau **Releases**) lalu unduh **WalkieNet-debug-apk**, ekstrak `WalkieNet-debug.apk`, dan instal di HP Android Anda.
+2. Jika file `app/google-services.json` tidak ikut ter-push ke GitHub, buka **Settings → Secrets and variables → Actions → New repository secret**, buat secret `GOOGLE_SERVICES_JSON` dan tempel isi file `app/google-services.json` dari AI Studio / Firebase Console.
+3. Centang opsi **Terbitkan APK ke GitHub Releases** jika ingin langsung mengunggah APK ke halaman Releases.
+4. Setelah workflow selesai (hijau), buka bagian **Artifacts** (atau **Releases**) lalu unduh **WalkieNet-debug-apk**, ekstrak `WalkieNet-debug.apk`, dan instal di HP Android Anda.
 
 ## 2. Build APK di Komputer Lokal
 
