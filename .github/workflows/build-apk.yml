@@ -96,7 +96,7 @@ jobs:
             fi
           fi
 
-          if [ ! -f "app/src/main/res/values/firebase_applet_config.xml" ]; then
+          if [ ! -s "app/src/main/res/values/firebase_applet_config.xml" ]; then
             FOUND_FAC="$(find "${{ github.workspace }}" -maxdepth 6 -type f -name 'firebase_applet_config.xml' | head -n 1 || true)"
             if [ -n "$FOUND_FAC" ]; then
               echo "Menemukan $FOUND_FAC, menyalin ke app/src/main/res/values/firebase_applet_config.xml..."
@@ -112,6 +112,55 @@ jobs:
               exit 1
             fi
           fi
+
+          python3 -c 'import textwrap; exec(textwrap.dedent("""
+            import json, os, re, sys
+
+            with open("app/google-services.json", encoding="utf-8-sig") as f:
+                gs = json.load(f)
+
+            project_id = gs.get("project_info", {}).get("project_id", "")
+            clients = [
+                c.get("client_info", {}).get("android_client_info", {}).get("package_name", "").strip()
+                for c in gs.get("client", [])
+            ]
+            clients = [c for c in clients if c]
+            if not clients:
+                print("ERROR: Tidak ada client android_client_info.package_name di app/google-services.json", file=sys.stderr)
+                sys.exit(1)
+
+            gradle_path = "app/build.gradle.kts"
+            with open(gradle_path, encoding="utf-8") as f:
+                gradle_txt = f.read()
+
+            m = re.search(r"applicationId\\s*=\\s*\\"([^\\"]+)\\"", gradle_txt)
+            current_app_id = m.group(1) if m else ""
+            if current_app_id and current_app_id not in clients:
+                target_pkg = clients[0]
+                print(f"Menyesuaikan applicationId build CI dari {current_app_id} ke {target_pkg} agar cocok dengan app/google-services.json...")
+                new_gradle = re.sub(
+                    r"(applicationId\\s*=\\s*\\")([^\\"]+)(\\")",
+                    lambda match: match.group(1) + target_pkg + match.group(3),
+                    gradle_txt,
+                    count=1,
+                )
+                with open(gradle_path, "w", encoding="utf-8") as f:
+                    f.write(new_gradle)
+
+            if project_id and project_id != "gen-lang-client-0870878435" and not os.environ.get("FIREBASE_APPLET_CONFIG_XML"):
+                fac_path = "app/src/main/res/values/firebase_applet_config.xml"
+                with open(fac_path, encoding="utf-8") as f:
+                    fac_txt = f.read()
+                if "ai-studio-android-walkiene-" in fac_txt:
+                    print(f"Project Firebase kustom terdeteksi ({project_id}); menggunakan Firestore database (default) untuk build CI...")
+                    fac_txt = re.sub(
+                        r"(<string name=\\"firestore_database_id\\"[^>]*>)[^<]*(</string>)",
+                        r"\\1(default)\\2",
+                        fac_txt,
+                    )
+                    with open(fac_path, "w", encoding="utf-8") as f:
+                        f.write(fac_txt)
+          """))'
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4

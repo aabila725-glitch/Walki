@@ -10,6 +10,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.firestore
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -17,15 +18,20 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
+internal fun resolveFirestore(context: Context): FirebaseFirestore {
+    val dbId = context.applicationContext.getString(R.string.firestore_database_id).trim()
+    return if (dbId.isEmpty() || dbId == "(default)") {
+        Firebase.firestore
+    } else {
+        FirebaseFirestore.getInstance(dbId)
+    }
+}
+
 class UserRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
 ) {
-    constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
-    )
+    constructor(context: Context) : this(resolveFirestore(context))
 
     private fun requireUserId(): String {
         return auth.currentUser?.uid

@@ -23,6 +23,7 @@ import com.example.auth.attemptAutoSignIn
 import com.example.auth.authStateFlow
 import com.example.auth.signOutGoogle
 import com.example.data.UserRepository
+import com.example.data.resolveFirestore
 import com.example.service.WalkieRadioRuntime
 import com.example.ui.GoogleSignInScreen
 import com.example.ui.OwnerDashboardScreen
@@ -32,7 +33,6 @@ import com.example.ui.WalkieViewModel
 import com.example.ui.theme.WalkieNetTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -107,8 +107,7 @@ private fun AppContent() {
                             val app = checkNotNull(this[APPLICATION_KEY]) {
                                 "APPLICATION_KEY missing from CreationExtras"
                             }
-                            val databaseId = app.getString(R.string.firestore_database_id)
-                            val db = FirebaseFirestore.getInstance(databaseId)
+                            val db = resolveFirestore(app)
                             OwnerDashboardViewModel(
                                 repository = UserRepository(db),
                                 currentUserId = uid,
