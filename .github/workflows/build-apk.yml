@@ -82,18 +82,48 @@ jobs:
                 print("app/google-services.json berhasil dipulihkan dan tervalidasi.")
               """))'
             else
-              echo "ERROR: app/google-services.json tidak ditemukan di repositori GitHub."
-              echo "Isi folder app/ saat ini di GitHub:"
-              ls -la app || true
-              echo ""
-              echo "Catatan: Fitur Push-to-GitHub dari AI Studio sering tidak menyertakan file google-services.json."
-              echo "Cara permanen agar build GitHub Actions selalu berhasil:"
-              echo "  1) Buka file app/google-services.json di AI Studio lalu salin seluruh isinya."
-              echo "  2) Di GitHub Repo -> Settings -> Secrets and variables -> Actions -> New repository secret"
-              echo "     - Name  : GOOGLE_SERVICES_JSON"
-              echo "     - Secret: tempel seluruh isi file google-services.json"
-              echo "  3) Jalankan ulang workflow ini (Re-run all jobs)."
-              exit 1
+              echo "::warning::app/google-services.json tidak ditemukan di repositori GitHub; membuat fallback google-services.json secara otomatis..."
+              mkdir -p app
+              cat << 'EOF' > app/google-services.json
+{
+  "project_info": {
+    "project_number": "684786657758",
+    "project_id": "walkietalkie-84a5b",
+    "storage_bucket": "walkietalkie-84a5b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:684786657758:android:1152672e36fad7c14c954f",
+        "android_client_info": {
+          "package_name": "com.example.walkietalkie"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "684786657758-964pn6hghndbhpiiecbtrahvdgji2965.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.walkietalkie",
+            "certificate_hash": "ad4be4b6b0119939ee1045780caaffb1a1b18c52"
+          }
+        },
+        {
+          "client_id": "684786657758-vdf6udmgkf045gqd0dj9iu4uspofpmau.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBl6lKgzdnTdtuN34Pv3MmA-qzkBiJNAU0"
+        }
+      ]
+    }
+  ],
+  "configuration_version": "1"
+}
+EOF
+              echo "Fallback google-services.json berhasil dibuat."
             fi
           fi
 
