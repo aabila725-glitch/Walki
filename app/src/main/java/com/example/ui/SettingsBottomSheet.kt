@@ -58,7 +58,7 @@ fun SettingsBottomSheet(
     onCopyUid: (String) -> Unit,
     onOpenOperatorProfile: () -> Unit,
     onOpenOwnerDashboard: () -> Unit,
-    onSignOut: () -> Unit,
+    onSwitchId: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -272,14 +272,14 @@ fun SettingsBottomSheet(
             OutlinedButton(
                 onClick = {
                     onDismiss()
-                    onSignOut()
+                    onSwitchId()
                 },
                 border = BorderStroke(1.dp, SignalRed),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
-                    .testTag("google_sign_out_button")
+                    .testTag("switch_operator_id_button")
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Logout,
@@ -289,7 +289,7 @@ fun SettingsBottomSheet(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Keluar dari Akun Google",
+                    text = "Ganti ID Operator (Keluar)",
                     color = SignalRed,
                     fontWeight = FontWeight.SemiBold
                 )

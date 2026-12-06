@@ -152,6 +152,7 @@ fun WalkieScreen(
     userPhotoUrl: String? = null,
     isEmailVerified: Boolean = false,
     onOpenOwnerDashboard: () -> Unit = {},
+    onSwitchId: () -> Unit = {},
     onSignOut: () -> Unit = {}
 ) {
     val data by viewModel.uiState.collectAsStateWithLifecycle()
@@ -595,10 +596,7 @@ fun WalkieScreen(
                     },
                     onOpenOperatorProfile = { showCallsignDialog = true },
                     onOpenOwnerDashboard = onOpenOwnerDashboard,
-                    onSignOut = {
-                        viewModel.stopTalking()
-                        onSignOut()
-                    },
+                    onSwitchId = onSwitchId,
                     onDismiss = { showSettingsSheet = false }
                 )
             }

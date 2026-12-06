@@ -13,19 +13,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.auth.attemptAutoSignIn
-import com.example.auth.authStateFlow
-import com.example.auth.signOutGoogle
+import com.example.data.LocalPrefsStore
 import com.example.data.UserRepository
 import com.example.data.resolveFirestore
 import com.example.service.WalkieRadioRuntime
-import com.example.ui.GoogleSignInScreen
+import com.example.ui.IdLoginScreen
 import com.example.ui.OwnerDashboardScreen
 import com.example.ui.OwnerDashboardViewModel
 import com.example.ui.WalkieScreen
@@ -33,6 +30,8 @@ import com.example.ui.WalkieViewModel
 import com.example.ui.theme.WalkieNetTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,30 +49,38 @@ class MainActivity : ComponentActivity() {
 private fun AppContent() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val prefsStore = remember(context) { LocalPrefsStore(context.applicationContext) }
+    val prefs by prefsStore.prefsFlow.collectAsStateWithLifecycle(initialValue = null)
     val auth = remember { Firebase.auth }
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
 
     LaunchedEffect(Unit) {
         if (auth.currentUser == null) {
-            attemptAutoSignIn(
-                context = context,
-                credentialManager = credentialManager,
-                onAuthSuccess = {},
-                onUnauthenticated = {},
-                scope = scope
-            )
+            try {
+                auth.signInAnonymously().await()
+            } catch (_: Exception) {}
         }
     }
 
-    val user = currentUser
-    if (user == null) {
-        GoogleSignInScreen(
-            onAuthSuccess = { /* AuthStateListener emits updated FirebaseUser */ }
+    val currentPrefs = prefs
+    if (currentPrefs == null) {
+        return
+    }
+
+    if (currentPrefs.operatorId.isBlank()) {
+        IdLoginScreen(
+            onLoginSuccess = { operatorId, fullName ->
+                scope.launch {
+                    prefsStore.setOperatorId(operatorId, fullName)
+                }
+            }
         )
     } else {
-        val uid = user.uid
+        val opId = currentPrefs.operatorId
+        val uid = "op_$opId"
+        val displayName = currentPrefs.fullName.ifBlank { opId }
+        val email = "$opId@walkienet.local"
+        val isVerified = true
+
         key(uid) {
             var showOwnerDashboard by remember { mutableStateOf(false) }
 
@@ -95,7 +102,7 @@ private fun AppContent() {
 
             LaunchedEffect(uid) {
                 val repo = UserRepository(context.applicationContext)
-                val existingCallsign = walkieState.callsign.takeIf { it.isNotBlank() && it != "Radio" }
+                val existingCallsign = walkieState.callsign.takeIf { it.isNotBlank() && it != "Radio" } ?: opId
                 repo.syncSignedInUser(callsign = existingCallsign)
             }
 
@@ -111,8 +118,8 @@ private fun AppContent() {
                             OwnerDashboardViewModel(
                                 repository = UserRepository(db),
                                 currentUserId = uid,
-                                currentUserEmail = user.email,
-                                isEmailVerified = user.isEmailVerified
+                                currentUserEmail = email,
+                                isEmailVerified = isVerified
                             )
                         }
                     }
@@ -120,28 +127,25 @@ private fun AppContent() {
                 OwnerDashboardScreen(
                     viewModel = ownerViewModel,
                     currentUid = uid,
-                    currentEmail = user.email,
-                    isEmailVerified = user.isEmailVerified,
+                    currentEmail = email,
+                    isEmailVerified = isVerified,
                     onBack = { showOwnerDashboard = false }
                 )
             } else {
                 WalkieScreen(
                     viewModel = walkieViewModel,
                     userUid = uid,
-                    userDisplayName = user.displayName.orEmpty(),
-                    userEmail = user.email.orEmpty(),
-                    userPhotoUrl = user.photoUrl?.toString(),
-                    isEmailVerified = user.isEmailVerified,
+                    userDisplayName = displayName,
+                    userEmail = email,
+                    userPhotoUrl = null,
+                    isEmailVerified = isVerified,
                     onOpenOwnerDashboard = { showOwnerDashboard = true },
-                    onSignOut = {
-                        showOwnerDashboard = false
-                        walkieViewModel.stopTalking()
-                        signOutGoogle(
-                            context = context,
-                            credentialManager = credentialManager,
-                            scope = scope
-                        )
-                    }
+                    onSwitchId = {
+                        scope.launch {
+                            prefsStore.clearOperatorId()
+                        }
+                    },
+                    onSignOut = {}
                 )
             }
         }

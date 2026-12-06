@@ -17,6 +17,7 @@ private val Context.walkieDataStore by preferencesDataStore(name = "walkienet_pr
 data class LocalWalkiePrefs(
     val isRegistered: Boolean = false,
     val clientId: String = "",
+    val operatorId: String = "",
     val fullName: String = "",
     val callsign: String = "",
     val phoneNumber: String = "",
@@ -34,6 +35,7 @@ class LocalPrefsStore(private val context: Context) {
     companion object {
         private val KEY_IS_REGISTERED = booleanPreferencesKey("is_registered")
         private val KEY_CLIENT_ID = stringPreferencesKey("client_id")
+        private val KEY_OPERATOR_ID = stringPreferencesKey("operator_id")
         private val KEY_FULL_NAME = stringPreferencesKey("full_name")
         private val KEY_CALLSIGN = stringPreferencesKey("callsign")
         private val KEY_PHONE_NUMBER = stringPreferencesKey("phone_number")
@@ -73,6 +75,7 @@ class LocalPrefsStore(private val context: Context) {
         LocalWalkiePrefs(
             isRegistered = prefs[KEY_IS_REGISTERED] ?: false,
             clientId = prefs[KEY_CLIENT_ID].orEmpty(),
+            operatorId = prefs[KEY_OPERATOR_ID].orEmpty(),
             fullName = prefs[KEY_FULL_NAME].orEmpty(),
             callsign = prefs[KEY_CALLSIGN].orEmpty(),
             phoneNumber = prefs[KEY_PHONE_NUMBER].orEmpty(),
@@ -140,6 +143,27 @@ class LocalPrefsStore(private val context: Context) {
             if (prefs[KEY_ACTIVE_CHANNEL].isNullOrBlank()) {
                 prefs[KEY_ACTIVE_CHANNEL] = BuiltInChannels.DEFAULT_CODE
             }
+        }
+    }
+
+    suspend fun setOperatorId(operatorId: String, fullName: String? = null) {
+        val cleanId = operatorId.trim().take(40)
+        if (cleanId.isBlank()) return
+        context.walkieDataStore.edit { prefs ->
+            prefs[KEY_OPERATOR_ID] = cleanId
+            if (fullName != null && fullName.isNotBlank()) {
+                prefs[KEY_FULL_NAME] = fullName.trim().take(40)
+            }
+            if (prefs[KEY_CLIENT_ID].isNullOrBlank()) {
+                prefs[KEY_CLIENT_ID] = "op_$cleanId"
+            }
+            prefs[KEY_IS_REGISTERED] = true
+        }
+    }
+
+    suspend fun clearOperatorId() {
+        context.walkieDataStore.edit { prefs ->
+            prefs.remove(KEY_OPERATOR_ID)
         }
     }
 
