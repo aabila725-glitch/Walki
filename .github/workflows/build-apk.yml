@@ -282,19 +282,49 @@ jobs:
 
       - name: Prepare debug keystore
         shell: bash
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
           if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
+            FOUND_DK_B64="$(find "${{ github.workspace }}" -maxdepth 4 -type f -name 'debug.keystore.base64' | head -n 1 || true)"
+            if [ -n "$FOUND_DK_B64" ]; then
+              tr -d '[:space:]' < "$FOUND_DK_B64" | base64 -d > debug.keystore
+            elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+              printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
             else
+              echo "::warning::File debug.keystore.base64 tidak ditemukan di repositori GitHub; membuat keystore baru (SHA-1 mungkin berbeda dari Firebase Console)."
               keytool -genkeypair -v -keystore debug.keystore \
                 -storepass android -alias androiddebugkey -keypass android \
                 -keyalg RSA -keysize 2048 -validity 10000 \
                 -dname "CN=Android Debug,O=Android,C=US"
             fi
           fi
+          echo "Debug keystore SHA fingerprints:"
+          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
+          python3 -c 'import textwrap; exec(textwrap.dedent(r"""
+            import json, os, re, subprocess
+            out = subprocess.check_output(
+                ["keytool", "-list", "-v", "-keystore", "debug.keystore", "-storepass", "android", "-alias", "androiddebugkey"],
+                text=True,
+            )
+            m = re.search(r"SHA1:\s*([0-9A-Fa-f:]+)", out)
+            if m and os.path.exists("app/google-services.json"):
+                actual_sha1 = m.group(1).replace(":", "").lower()
+                with open("app/google-services.json", encoding="utf-8-sig") as f:
+                    gs = json.load(f)
+                registered = []
+                for c in gs.get("client", []):
+                    for oc in c.get("oauth_client", []):
+                        h = oc.get("android_info", {}).get("certificate_hash", "").strip().lower()
+                        if h:
+                            registered.append(h)
+                if registered and actual_sha1 not in registered:
+                    print(f"::warning::SHA-1 debug.keystore ({m.group(1)}) tidak cocok dengan certificate_hash di app/google-services.json ({registered}). Pastikan debug.keystore.base64 ada di repo atau tambahkan SHA-1 ini ke Firebase Console.")
+                else:
+                    print(f"Verified debug.keystore SHA-1 matches app/google-services.json: {m.group(1)}")
+          """))'
 
       - name: Resolve Gradle command
         shell: bash

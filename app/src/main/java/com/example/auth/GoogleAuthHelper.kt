@@ -4,6 +4,9 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.content.pm.Signature
+import android.os.Build
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -31,8 +34,56 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import java.security.MessageDigest
 
 private const val TAG = "GoogleAuthHelper"
+
+data class AppSigningDiagnostics(
+    val packageName: String,
+    val sha1: String?,
+    val sha256: String?
+)
+
+fun readAppSigningDiagnostics(context: Context): AppSigningDiagnostics {
+    val pkg = context.packageName
+    val signatures: Array<Signature>? = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = context.packageManager.getPackageInfo(
+                pkg,
+                PackageManager.GET_SIGNING_CERTIFICATES
+            )
+            val signingInfo = info.signingInfo
+            if (signingInfo != null) {
+                if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners
+                else signingInfo.signingCertificateHistory
+            } else {
+                null
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val info = context.packageManager.getPackageInfo(pkg, PackageManager.GET_SIGNATURES)
+            @Suppress("DEPRECATION")
+            info.signatures
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "Unable to read APK signing certificates: ${e.message}")
+        null
+    }
+    val certBytes = signatures?.firstOrNull()?.toByteArray()
+    return AppSigningDiagnostics(
+        packageName = pkg,
+        sha1 = certBytes?.let { digestHex(it, "SHA-1") },
+        sha256 = certBytes?.let { digestHex(it, "SHA-256") }
+    )
+}
+
+private fun digestHex(bytes: ByteArray, algorithm: String): String? = try {
+    MessageDigest.getInstance(algorithm)
+        .digest(bytes)
+        .joinToString(":") { "%02X".format(it) }
+} catch (_: Exception) {
+    null
+}
 
 internal fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -159,20 +210,34 @@ private fun isWebFlowCancelled(error: Throwable): Boolean {
         msg.contains("web_context_canceled")
 }
 
-private fun formatAuthError(error: Throwable): String {
-    val raw = error.localizedMessage ?: error.message.orEmpty()
+private fun isCertHashOrConfigError(error: Throwable): Boolean {
+    if (error is FirebaseAuthException && error.errorCode == "ERROR_INVALID_CERT_HASH") return true
+    val msg = error.message.orEmpty().lowercase()
+    return msg.contains("package certificate hash") ||
+        msg.contains("invalid_cert_hash") ||
+        msg.contains("developer_error") ||
+        msg.contains("10:") ||
+        msg.contains("no credentials available") ||
+        msg.contains("cannot find a matching credential")
+}
+
+private fun formatAuthError(primaryError: Throwable?, finalError: Throwable): String {
+    val raw = finalError.localizedMessage ?: finalError.message.orEmpty()
     val lower = raw.lowercase()
+    val primaryRaw = primaryError?.localizedMessage ?: primaryError?.message.orEmpty()
     return when {
+        isCertHashOrConfigError(finalError) ->
+            "Sertifikat SHA APK ini belum cocok atau belum terdaftar di Firebase Console (lihat Info Sertifikat APK di bawah untuk menyalin SHA-1 & SHA-256 ke Firebase Console -> Project Settings -> Android App, lalu unduh ulang google-services.json)."
         lower.contains("network") || lower.contains("timeout") || lower.contains("unable to resolve host") ->
             "Koneksi internet bermasalah. Periksa jaringan Anda lalu coba lagi."
         lower.contains("operation_not_allowed") || lower.contains("provider is not enabled") ->
             "Provider Login Google belum diaktifkan di Firebase Console -> Authentication -> Sign-in method."
-        lower.contains("developer_error") || lower.contains("10:") ->
-            "SHA-1 sertifikat APK belum terdaftar di Firebase Console. Coba tombol 'Masuk Google lewat Browser' di bawah."
+        raw.isNotBlank() && primaryRaw.isNotBlank() && primaryRaw != raw ->
+            "Login Google gagal: $raw (Detail Play Services: $primaryRaw)"
         raw.isNotBlank() ->
             "Login Google gagal: $raw"
         else ->
-            "Login Google gagal. Silakan coba tombol 'Masuk Google lewat Browser'."
+            "Login Google gagal. Periksa koneksi internet dan SHA-1/SHA-256 Firebase Anda."
     }
 }
 
@@ -192,6 +257,8 @@ fun onGoogleSignInClicked(
     val clientId = resolveWebClientId(context)
 
     scope.launch {
+        var primaryCredentialError: Throwable? = null
+
         if (clientId != null) {
             // 1) Try native Google Sign-In sheet via Credential Manager
             val signInRequest = GetCredentialRequest.Builder()
@@ -211,6 +278,7 @@ fun onGoogleSignInClicked(
                 onAuthCancelled()
                 return@launch
             } catch (e: Exception) {
+                primaryCredentialError = e
                 Log.w(TAG, "Primary CredentialManager sign-in failed, trying GoogleIdOption fallback", e)
             }
 
@@ -236,6 +304,7 @@ fun onGoogleSignInClicked(
                 onAuthCancelled()
                 return@launch
             } catch (e: Exception) {
+                if (primaryCredentialError == null) primaryCredentialError = e
                 Log.w(TAG, "CredentialManager fallback failed, switching to Web OAuth flow", e)
             }
         }
@@ -255,7 +324,7 @@ fun onGoogleSignInClicked(
                 onAuthCancelled()
             } else {
                 Log.e(TAG, "Google Web OAuth sign-in failed", e)
-                onAuthError(formatAuthError(e))
+                onAuthError(formatAuthError(primaryCredentialError, e))
             }
         }
     }
@@ -288,7 +357,7 @@ fun onGoogleSignInWebClicked(
                 onAuthCancelled()
             } else {
                 Log.e(TAG, "Direct Google Web OAuth sign-in failed", e)
-                onAuthError(formatAuthError(e))
+                onAuthError(formatAuthError(null, e))
             }
         }
     }
